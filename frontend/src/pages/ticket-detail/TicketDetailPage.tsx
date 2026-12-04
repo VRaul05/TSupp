@@ -1,3 +1,4 @@
+import { openProtectedFile } from "../../services/apiClient";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -163,8 +164,12 @@ export function TicketDetailPage() {
   }
 
   function handleDownload(name: string) {
-    // TODO: con el backend real, aquí se descarga el archivo del servidor.
-    flash(`La descarga de “${name}” estará disponible al conectar el servidor.`);
+    const url = t.fileUrls?.[name];
+    if (!url) {
+      flash(`“${name}” no está disponible para descarga.`);
+      return;
+    }
+    openProtectedFile(url, name).catch(() => flash(`No se pudo descargar “${name}”.`));
   }
 
   async function handleCancel() {

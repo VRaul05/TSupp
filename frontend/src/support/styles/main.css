@@ -178,3 +178,6 @@
 .notes-compose>.attachment-picker{margin-top:14px}
 
 .portal-switch { margin: 18px 0 0; text-align: center; font-size: 14px; }
+
+/* Indicador de carga del asistente IA */
+.spin{animation:tsupp-spin 1s linear infinite;vertical-align:-2px}@keyframes tsupp-spin{to{transform:rotate(360deg)}}

@@ -1,0 +1,16 @@
+# Opcional: usar el Ollama YA instalado en la computadora en lugar del contenedor.
+#   docker compose -f compose.yaml -f compose.host-ollama.yaml up -d --build
+# El sistema por defecto (solo compose.yaml) levanta Ollama en contenedor.
+services:
+  ollama:
+    profiles: [disabled]
+  ollama-init:
+    profiles: [disabled]
+  kb-ai:
+    environment:
+      TSUPP_OLLAMA_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on: !override
+      kb-db: { condition: service_healthy }
+      identity: { condition: service_healthy }

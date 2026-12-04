@@ -1,5 +1,5 @@
 export type Role = 'empleado' | 'agente' | 'supervisor';
-export type Status = 'Asignado' | 'En proceso' | 'En espera del usuario' | 'Resuelto' | 'Escalado';
+export type Status = 'Nuevo' | 'Asignado' | 'En proceso' | 'En espera del usuario' | 'Resuelto' | 'Cerrado' | 'Cancelado' | 'Escalado';
 export type Priority = 'Crítica' | 'Alta' | 'Media' | 'Baja';
 export type TicketType = 'Incidente' | 'Solicitud' | 'Consulta';
 export interface Entry { id: string; author: string; text: string; time: string; private?: boolean; createdAt?: string; authorId?: string; files?: TicketFile[] }
@@ -27,6 +27,8 @@ export interface Ticket {
   location: string;
   created: string;
   assignedTo: string;
+  /** Nombre del técnico asignado (viene del servicio tickets). */
+  assignedName?: string;
   icon: 'monitor' | 'thermometer' | 'key';
   answers: { question: string; answer: string }[];
   files: TicketFile[];

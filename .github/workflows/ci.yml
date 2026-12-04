@@ -1,0 +1,127 @@
+name: CI · servicios TSupp
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  # Cada servicio se prueba de forma independiente, con sus propias dependencias.
+  service-tests:
+    name: pruebas · ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [identity, tickets, registry]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  kb-ai-tests:
+    name: pruebas · kb-ai (PostgreSQL + pgvector real)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: { POSTGRES_USER: kbai, POSTGRES_DB: kbai, POSTGRES_HOST_AUTH_METHOD: trust }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U kbai -d kbai" --health-interval 5s --health-timeout 3s --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://kbai@localhost:5432/kbai
+      DATABASE_URL: postgresql+psycopg://kbai@localhost:5432/kbai
+    defaults:
+      run:
+        working-directory: services/kb-ai
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  # Las migraciones de cada servicio se aplican sobre su PROPIA base y se comparan con los modelos.
+  migrations:
+    name: migraciones · ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [identity, kb-ai, tickets]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: { POSTGRES_USER: ci, POSTGRES_DB: ci, POSTGRES_HOST_AUTH_METHOD: trust }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci" --health-interval 5s --health-timeout 3s --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://ci@localhost:5432/ci
+      INSTITUTIONAL_EMAIL_DOMAIN: institution.example
+      SERVICE_URL: http://service.invalid
+      FRONTEND_ORIGIN: http://frontend.invalid
+      PASSWORD_RESET_BASE_URL: http://frontend.invalid/reset-password
+      IDENTITY_URL: http://identity.invalid
+      KB_AI_URL: http://kb-ai.invalid
+      TSUPP_OLLAMA_URL: http://ollama:11434
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -m pip install -r requirements.txt
+      # Secretos de un solo uso generados en cada ejecución: ninguno queda en el repositorio.
+      - run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - run: |
+          python -m alembic upgrade head
+          python -m alembic check
+          python -m alembic current
+
+  contracts:
+    name: contratos OpenAPI actualizados
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: |
+          python -m pip install -r services/identity/requirements.txt -r services/kb-ai/requirements.txt \
+            -r services/tickets/requirements.txt -r services/registry/requirements.txt
+      - run: python infrastructure/scripts/export_contracts.py --check
+
+  frontend:
+    name: frontend · compilación y lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - run: npm run build
+      - run: npm run lint
+
+  # Construye todas las imágenes y valida el compose completo.
+  docker:
+    name: imágenes Docker y compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose config --quiet
+      - run: docker compose -f compose.yaml -f compose.host-ollama.yaml config --quiet
+      - run: docker compose build

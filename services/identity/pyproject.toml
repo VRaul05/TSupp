@@ -1,0 +1,28 @@
+# Archivo de build del servicio identity.
+# Las dependencias se mantienen idénticas a requirements.txt (el Dockerfile instala desde ahí).
+[project]
+name = "tsupp-identity"
+version = "1.0.0"
+description = "Identidad y acceso: inicio de sesión (JWT + sesiones revocables), cuentas y roles, privacidad/ARCO y auditoría central"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.141.1",
+    "uvicorn==0.52.4",
+    "SQLAlchemy==2.0.52",
+    "alembic==1.20.0",
+    "psycopg[binary]==3.3.5",
+    "pydantic==2.13.5",
+    "pydantic-settings==2.15.0",
+    "email-validator==2.3.0",
+    "PyJWT==2.13.0",
+    "argon2-cffi==25.1.0",
+    "httpx==0.28.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.0.2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

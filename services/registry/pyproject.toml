@@ -1,0 +1,21 @@
+# Archivo de build del servicio registry.
+# Las dependencias se mantienen idénticas a requirements.txt (el Dockerfile instala desde ahí).
+[project]
+name = "tsupp-registry"
+version = "1.0.0"
+description = "Infraestructura de descubrimiento: registro de servicios con latido y consulta de instancias sanas"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.141.1",
+    "uvicorn==0.52.4",
+    "pydantic==2.13.5",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.0.2",
+    "httpx==0.28.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
