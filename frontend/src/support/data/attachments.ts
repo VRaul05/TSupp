@@ -1,18 +1,21 @@
+/**
+ * Adjuntos del portal de soporte. Se suben al servicio tickets
+ * (/api/v1/tickets/{id}/adjuntos) y se descargan con /api/v1/adjuntos/{id}.
+ * Antes se guardaban en IndexedDB del navegador.
+ */
 import type { TicketFile } from './tickets';
+import { ApiError, apiFetch, apiUpload, getToken } from '../../services/apiClient';
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_TICKET_ATTACHMENTS = 5;
 export const ATTACHMENT_ACCEPT = '.jpg,.jpeg,.png,.pdf,.txt,.log,.docx';
 
-const databaseName = 'pugstic-attachments';
-const storeName = 'files';
 const mimeTypes: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf',
   txt: 'text/plain', log: 'text/plain',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
 
-type StoredAttachment = { id: string; ticketId: string; metadata: TicketFile; blob: Blob };
 export class AttachmentValidationError extends Error {
   code: 'invalidType' | 'tooLarge' | 'tooMany';
   fileName: string;
@@ -48,115 +51,45 @@ export function formatAttachmentSize(bytes: number) {
   return `${new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 }).format(bytes / units.divisor)} ${units.label}`;
 }
 
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB unavailable')); return; }
-    const request = indexedDB.open(databaseName, 1);
-    let rejected = false;
-    request.onupgradeneeded = () => {
-      const store = request.result.createObjectStore(storeName, { keyPath: 'id' });
-      store.createIndex('ticketId', 'ticketId', { unique: false });
-    };
-    request.onerror = () => reject(request.error ?? new Error('Attachment database could not be opened'));
-    request.onblocked = () => { rejected = true; reject(new Error('Attachment database blocked')); };
-    request.onsuccess = () => {
-      if (rejected) { request.result.close(); return; }
-      request.result.onversionchange = () => request.result.close();
-      resolve(request.result);
-    };
-  });
-}
+interface ApiAttachment { id: string; name: string; size: number; type: string; url: string }
+const toFile = (a: ApiAttachment): TicketFile => ({ id: a.id, name: a.name, size: formatAttachmentSize(a.size), sizeBytes: a.size, mimeType: a.type });
 
-/** Conserva metadatos y contenido juntos, incluso si localStorage está lleno. */
-export async function getTicketAttachmentMetadata(ticketId: string): Promise<TicketFile[]> {
-  const database = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(storeName, 'readonly');
-    const request = transaction.objectStore(storeName).index('ticketId').getAll(ticketId);
-    let metadata: TicketFile[] = [];
-    request.onsuccess = () => { metadata = (request.result as StoredAttachment[]).map(record => record.metadata); };
-    transaction.oncomplete = () => { database.close(); resolve(metadata); };
-    transaction.onabort = () => { database.close(); reject(transaction.error ?? new Error('Attachment read failed')); };
-    transaction.onerror = () => { /* onabort comunica el fallo una sola vez. */ };
-  });
-}
-
-/** Guarda todo el lote de manera atómica; no registra archivos si falla el almacenamiento. */
-export async function saveTicketAttachments(ticketId: string, files: readonly File[], currentFiles: readonly TicketFile[], ignoredStoredIds: readonly string[] = []): Promise<TicketFile[]> {
-  validateAttachmentSelection(files, currentFiles.length);
-  const metadata: TicketFile[] = files.map(file => ({
-    id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `attachment-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    name: file.name, size: formatAttachmentSize(file.size), sizeBytes: file.size, mimeType: mimeTypes[extension(file.name)],
-  }));
-  const database = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(storeName, 'readwrite');
-    const store = transaction.objectStore(storeName);
-    const existing = store.index('ticketId').getAllKeys(ticketId);
-    let validationError: AttachmentValidationError | undefined;
-    existing.onsuccess = () => {
-      // La comprobación dentro de la transacción incluye adjuntos de otra pestaña.
-      const ids = new Set(existing.result.map(String).filter(id => !ignoredStoredIds.includes(id)));
-      currentFiles.forEach((file, index) => ids.add(file.id ?? `legacy-${index}`));
-      if (ids.size + files.length > MAX_TICKET_ATTACHMENTS) {
-        validationError = new AttachmentValidationError('tooMany');
-        transaction.abort();
-        return;
-      }
-      files.forEach((file, index) => store.add({
-        id: metadata[index].id!, ticketId, metadata: metadata[index],
-        blob: new Blob([file], { type: metadata[index].mimeType }),
-      } satisfies StoredAttachment));
-    };
-    transaction.oncomplete = () => { database.close(); resolve(metadata); };
-    transaction.onabort = () => { database.close(); reject(validationError ?? transaction.error ?? new Error('Attachment storage failed')); };
-    transaction.onerror = () => { /* La transacción se aborta y no deja un lote parcial. */ };
-  });
-}
-
-export async function readTicketAttachment(ticketId: string, fileId: string): Promise<Blob | undefined> {
-  const database = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(storeName, 'readonly');
-    const request = transaction.objectStore(storeName).get(fileId);
-    let blob: Blob | undefined;
-    request.onsuccess = () => {
-      const record = request.result as StoredAttachment | undefined;
-      if (record?.ticketId === ticketId && record.blob instanceof Blob) blob = record.blob;
-    };
-    transaction.oncomplete = () => { database.close(); resolve(blob); };
-    transaction.onabort = () => { database.close(); reject(transaction.error ?? new Error('Attachment read failed')); };
-    transaction.onerror = () => { /* onabort comunica el fallo. */ };
-  });
-}
-
-/** Las evidencias privadas de una nota nunca se mezclan con los adjuntos públicos. */
+/** Identificador del "dueño" de un adjunto: ticket (TK-1001) o nota (note:TK-1001:<eventId>). */
 export const noteAttachmentOwner = (ticketId: string, entryId: string) => `note:${ticketId}:${entryId}`;
 
-export async function removeAttachmentOwner(ownerId: string): Promise<void> {
-  const database = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(storeName, 'readwrite');
-    const store = transaction.objectStore(storeName);
-    const request = store.index('ticketId').getAllKeys(ownerId);
-    request.onsuccess = () => { request.result.forEach(key => store.delete(key)); };
-    transaction.oncomplete = () => { database.close(); resolve(); };
-    transaction.onabort = () => { database.close(); reject(transaction.error ?? new Error('Attachment removal failed')); };
-  });
+function uploadPath(ownerId: string): string {
+  if (ownerId.startsWith('note:')) {
+    const [, ticketId, eventId] = ownerId.split(':');
+    return `/api/v1/tickets/${encodeURIComponent(ticketId)}/adjuntos?event_id=${encodeURIComponent(eventId)}`;
+  }
+  if (ownerId.startsWith('knowledge:')) {
+    throw new Error('Los adjuntos de artículos de conocimiento todavía no se pueden guardar en el servidor.');
+  }
+  return `/api/v1/tickets/${encodeURIComponent(ownerId)}/adjuntos`;
 }
 
-/** Elimina un adjunto únicamente si pertenece al ámbito solicitado. */
-export async function removeStoredAttachment(ownerId: string, fileId: string): Promise<void> {
-  const database = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(storeName, 'readwrite');
-    const store = transaction.objectStore(storeName);
-    const request = store.get(fileId);
-    request.onsuccess = () => {
-      const record = request.result as StoredAttachment | undefined;
-      if (record?.ticketId === ownerId) store.delete(fileId);
-    };
-    transaction.oncomplete = () => { database.close(); resolve(); };
-    transaction.onabort = () => { database.close(); reject(transaction.error ?? new Error('Attachment removal failed')); };
-  });
+export async function getTicketAttachmentMetadata(ticketId: string): Promise<TicketFile[]> {
+  const ticket = await apiFetch<{ attachments: ApiAttachment[] }>(`/api/v1/tickets/${encodeURIComponent(ticketId)}`);
+  return ticket.attachments.map(toFile);
 }
+
+export async function saveTicketAttachments(ownerId: string, files: readonly File[], currentFiles: readonly TicketFile[], _ignoredStoredIds: readonly string[] = []): Promise<TicketFile[]> {
+  void _ignoredStoredIds;
+  validateAttachmentSelection(files, currentFiles.length);
+  const saved = await apiUpload<ApiAttachment[]>(uploadPath(ownerId), files);
+  return saved.map(toFile);
+}
+
+export async function readTicketAttachment(_ownerId: string, fileId: string): Promise<Blob | undefined> {
+  void _ownerId;
+  const token = getToken();
+  const response = await fetch(`${(import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')}/api/v1/adjuntos/${encodeURIComponent(fileId)}`,
+    { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (response.status === 404) return undefined;
+  if (!response.ok) throw new ApiError(response.status, 'No se pudo descargar el archivo');
+  return response.blob();
+}
+
+/** Los adjuntos quedan en el historial del ticket (trazabilidad); no se eliminan desde el navegador. */
+export async function removeAttachmentOwner(_ownerId: string): Promise<void> { void _ownerId; }
+export async function removeStoredAttachment(_ownerId: string, _fileId: string): Promise<void> { void _ownerId; void _fileId; }

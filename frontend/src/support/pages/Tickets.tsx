@@ -26,7 +26,7 @@ function TicketCard({ ticket }: { ticket: Ticket }) {
 }
 
 export default function Tickets() {
-  const { tickets, session } = useApp();
+  const { tickets, session, loading, loadError, refresh } = useApp();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -35,7 +35,8 @@ export default function Tickets() {
   const [search, setSearch] = useState('');
   const [searching, setSearching] = useState(false);
   const [sort, setSort] = useState<'priority' | 'name'>('priority');
-  const roleTickets = useMemo(() => tickets.filter(ticket => session?.role === 'supervisor' || (session?.role === 'empleado' ? ticket.requesterId === session.userId : ticket.assignedTo === session?.userId)), [tickets, session]);
+  // El servicio tickets ya filtra por rol: el agente recibe sus asignados y el supervisor todos.
+  const roleTickets = tickets;
   const visible = useMemo(() => roleTickets.filter(ticket => filter === 'Todos' || ticket.status === filter).filter(ticket => [ticket.id, ticket.title, ticket.requester, ticket.category].join(' ').toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))).sort((a, b) => sort === 'priority' ? priorityOrder[a.priority] - priorityOrder[b.priority] : a.title.localeCompare(b.title)), [roleTickets, filter, search, sort]);
 
   return <div className="screen ticket-list-screen">
@@ -44,8 +45,10 @@ export default function Tickets() {
       {flash && <div className="list-flash" role="status"><CheckCircle2 size={17}/><span>{flash}</span><button aria-label={t('close')} onClick={() => navigate(location.pathname, { replace: true, state: null })}><X size={15}/></button></div>}
       {searching && <div className="search-row"><TextField value={search} autoFocus placeholder={t('ticketSearchPlaceholder')} onChange={event => setSearch(event.target.value)} aria-label={t('search')}/></div>}
       <div className="filter-strip" role="group" aria-label={t('filterTickets')}>{(['Todos', 'Asignado', 'En proceso', 'En espera del usuario'] as const).map(value => <button key={value} className={filter === value ? 'selected' : ''} onClick={() => setFilter(value)}>{t(value === 'Todos' ? 'all' : value === 'Asignado' ? 'assigned' : value === 'En proceso' ? 'inProgress' : 'waiting')} ({value === 'Todos' ? roleTickets.length : roleTickets.filter(ticket => ticket.status === value).length})</button>)}</div>
-      <div className="list-toolbar"><button onClick={() => setSort(value => value === 'priority' ? 'name' : 'priority')}><ArrowDownUp size={14}/>{t(sort === 'priority' ? 'order' : 'orderName')}</button><button onClick={() => { setSearch(''); navigate('/tickets', { replace: true, state: { flash: t('ticketsRefreshed') } }); }}><RefreshCw size={14}/>{t('refresh')}</button></div>
+      <div className="list-toolbar"><button onClick={() => setSort(value => value === 'priority' ? 'name' : 'priority')}><ArrowDownUp size={14}/>{t(sort === 'priority' ? 'order' : 'orderName')}</button><button onClick={() => { setSearch(''); void refresh().then(() => navigate('/tickets', { replace: true, state: { flash: t('ticketsRefreshed') } })); }}><RefreshCw size={14}/>{t('refresh')}</button></div>
       <Button className="list-create-button" onClick={() => navigate('/registro')}><Plus size={16}/>{t('createTicket')}</Button>
+      {loadError && <div className="list-flash" role="alert"><span>{loadError}</span></div>}
+      {loading && !tickets.length && <p className="muted">Cargando tickets…</p>}
       <div className="ticket-stack">{visible.length ? visible.map(ticket => <TicketCard key={ticket.id} ticket={ticket}/>) : <div className="empty-tickets"><h2>{t(roleTickets.length ? 'noResults' : 'emptyTicketsTitle')}</h2><p>{t(roleTickets.length ? 'adjustTicketFilters' : 'emptyTicketsBody')}</p></div>}</div>
     </main>
   </div>;

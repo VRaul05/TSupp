@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { unreadCount } from "../services/notificationService";
+import { refreshUnread, unreadCount } from "../services/notificationService";
 
 /** Número de notificaciones sin leer; se actualiza al marcarlas como leídas. */
 export function useUnreadCount() {
@@ -8,10 +8,11 @@ export function useUnreadCount() {
   useEffect(() => {
     const update = () => setCount(unreadCount());
     window.addEventListener("notifications-changed", update);
-    window.addEventListener("storage", update); // por si hay otra pestaña abierta
+    refreshUnread(); // trae los avisos del servicio tickets
+    const timer = window.setInterval(refreshUnread, 60_000);
     return () => {
       window.removeEventListener("notifications-changed", update);
-      window.removeEventListener("storage", update);
+      window.clearInterval(timer);
     };
   }, []);
 

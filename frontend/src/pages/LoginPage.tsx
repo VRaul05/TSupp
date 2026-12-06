@@ -111,7 +111,16 @@ export function LoginPage() {
     }
 
     setLoading(true);
-    const result = await login(email, password);
+    let result: Awaited<ReturnType<typeof login>>;
+    try {
+      result = await login(email, password);
+    } catch {
+      setLoading(false);
+      setAttempt(0);
+      setStatus("error");
+      setErrorMessage("No pudimos conectar con el servidor. Verifica que el backend de TSupp esté encendido.");
+      return;
+    }
     setLoading(false);
 
     if (result.ok) {
@@ -291,7 +300,7 @@ export function LoginPage() {
             </p>
 
             {form}
-        <p className="portal-switch"><a href="/soporte/acceso">Consola de soporte (demostración)</a></p>
+        <p className="portal-switch"><a href="/soporte/acceso">Consola de soporte</a></p>
             <div className="login-web__submit">{submitButton}</div>
             {ssoBlock}
 
@@ -347,7 +356,7 @@ export function LoginPage() {
         </section>
 
         {form}
-        <p className="portal-switch"><a href="/soporte/acceso">Consola de soporte (demostración)</a></p>
+        <p className="portal-switch"><a href="/soporte/acceso">Consola de soporte</a></p>
 
         {isLocked ? (
           <p className="login__hint">

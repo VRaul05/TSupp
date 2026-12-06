@@ -1,5 +1,6 @@
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '../../services/apiClient';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -41,6 +42,24 @@ export default function Knowledge() {
 
   const canEdit = session?.role !== 'empleado';
 
+  // Búsqueda semántica real: kb-ai convierte la consulta en embedding (bge-m3) y busca en pgvector.
+  const [semantic, setSemantic] = useState<{ query: string; scores: Record<string, number>; error?: string } | null>(null);
+  useEffect(() => {
+    const term = query.trim();
+    if (mode !== 'Semántica' || term.length < 4) return;
+    const timer = window.setTimeout(() => {
+      apiFetch<{ results: { document_id: string; similarity: number }[] }>(`/api/v1/kb/buscar?q=${encodeURIComponent(term)}&limit=10`)
+        .then(data => {
+          const scores: Record<string, number> = {};
+          data.results.forEach(r => { scores[r.document_id] = Math.max(scores[r.document_id] ?? 0, r.similarity); });
+          setSemantic({ query: term, scores });
+        })
+        .catch(() => setSemantic({ query: term, scores: {}, error: 'La búsqueda semántica no está disponible; se muestran coincidencias por palabra clave.' }));
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [query, mode]);
+  const semanticScores = mode === 'Semántica' && semantic?.query === query.trim() ? semantic.scores : null;
+
   const results = useMemo(
     () =>
       articles
@@ -62,13 +81,15 @@ export default function Knowledge() {
             .join(' ')
             .toLocaleLowerCase('es');
 
-          const score = term
+          const keyword = term
             ? title.includes(term)
               ? 3
               : hay.includes(term)
                 ? 1
                 : 0
             : 1;
+          // En modo semántico, la similitud del vector pesa más que la coincidencia de texto.
+          const score = semanticScores && term ? (semanticScores[a.id] ?? 0) * 10 + keyword : keyword;
 
           return { ...a, score };
         })
@@ -78,7 +99,7 @@ export default function Knowledge() {
             ? b.score - a.score
             : b.id.localeCompare(a.id)
         ),
-    [articles, query, category, scope, sort, canEdit]
+    [articles, query, category, scope, sort, canEdit, semanticScores]
   );
 
   return (
@@ -202,8 +223,7 @@ export default function Knowledge() {
 
         {mode === 'Semántica' && query && (
           <div className="kb-mode-info">
-            Búsqueda local de demostración. La búsqueda semántica real se
-            conectará al servicio RAG/pgvector.
+            {semantic?.error ?? 'Búsqueda semántica con IA local (bge-m3 + pgvector) sobre los documentos autorizados; los borradores se buscan por palabra clave.'}
           </div>
         )}
 

@@ -1,12 +1,10 @@
 /**
- * Notificaciones y preferencias (SIMULADO).
+ * Notificaciones y preferencias (servicio tickets) y derechos ARCO (servicio identity).
  * ------------------------------------------------------------
- * FR-14: el empleado recibe un aviso cada vez que su ticket cambia de
- * estado o recibe una respuesta. Aquí hay ejemplos que coinciden con los
- * tickets de la demo; con el backend real llegarán desde la API.
- *
- * TODO: reemplazar por `${import.meta.env.VITE_API_URL}/notificaciones`.
+ * FR-14: el empleado recibe un aviso cada vez que su ticket cambia de estado
+ * o recibe una respuesta. Los avisos los genera el servicio tickets.
  */
+import { apiFetch } from "./apiClient";
 
 export type NotificationType = "estado" | "respuesta" | "resuelto" | "aviso_global";
 
@@ -30,106 +28,40 @@ export const TYPE_LABEL: Record<NotificationType, string> = {
   aviso_global: "Avisos generales",
 };
 
-const KEY = "tsupp.notifications";
-const PREFS_KEY = "tsupp.preferences";
+/** Copia en memoria para el contador de la campana (se actualiza al consultar la API). */
+let cache: AppNotification[] = [];
 
-const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
-
-function seed(): AppNotification[] {
-  return [
-    {
-      id: "n-5",
-      type: "estado",
-      tag: "TI / Redes",
-      title: "Tu ticket #TK-1082 pasó a En cola",
-      ticketId: "TK-1082",
-      domain: "ti",
-      body: "El supervisor le asignó prioridad Media. Posición estimada: 3.",
-      at: minutesAgo(10),
-      read: false,
-    },
-    {
-      id: "n-4",
-      type: "respuesta",
-      tag: "Respuesta técnica",
-      title: "El técnico Carlos R. respondió tu ticket #TK-1042",
-      ticketId: "TK-1042",
-      domain: "ti",
-      body: "Necesita información tuya para continuar.",
-      quote: "Para autorizar tu equipo necesito una captura de la dirección MAC…",
-      at: minutesAgo(40),
-      read: false,
-    },
-    {
-      id: "n-3",
-      type: "resuelto",
-      tag: "Resuelto",
-      title: "Tu ticket #TK-1031 fue marcado como resuelto",
-      ticketId: "TK-1031",
-      domain: "ti",
-      body: "Sofía P. registró la solución. Confírmala o indica si sigue fallando.",
-      at: minutesAgo(30),
-      read: false,
-    },
-    {
-      id: "n-2",
-      type: "aviso_global",
-      tag: "Aviso general",
-      domain: "ti",
-      title: "Mantenimiento programado de servidores este sábado",
-      body: "Habrá una ventana de indisponibilidad parcial de 23:00 a 03:00 h por actualizaciones.",
-      at: minutesAgo(3 * 24 * 60),
-      read: true,
-    },
-    {
-      id: "n-1",
-      type: "estado",
-      tag: "Mantenimiento",
-      title: "Tu ticket #TK-1007 fue cerrado",
-      ticketId: "TK-1007",
-      domain: "edificio",
-      body: "Confirmaste que la cerradura del archivo quedó reparada.",
-      at: minutesAgo(3 * 24 * 60 + 300),
-      read: true,
-    },
-  ];
-}
-
-function load(): AppNotification[] {
-  try {
-    const raw = localStorage.getItem(KEY);
-    return raw ? (JSON.parse(raw) as AppNotification[]) : seed();
-  } catch {
-    return seed();
-  }
-}
-
-function save(list: AppNotification[]) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(list));
-  } catch {
-    /* sin almacenamiento */
-  }
+function changed() {
   // Avisa a la barra inferior y a la campana para actualizar el contador.
   window.dispatchEvent(new Event("notifications-changed"));
 }
 
 export async function getNotifications(): Promise<AppNotification[]> {
-  await new Promise((r) => setTimeout(r, 200));
-  return load().sort((a, b) => b.at.localeCompare(a.at));
+  cache = await apiFetch<AppNotification[]>("/api/v1/notificaciones");
+  changed();
+  return [...cache];
 }
 
 /** Se usa para el punto rojo de la campana (sin esperar). */
 export function unreadCount(): number {
-  return load().filter((n) => !n.read).length;
+  return cache.filter((n) => !n.read).length;
+}
+
+/** Actualiza el contador en segundo plano (p. ej. al cargar el menú). */
+export function refreshUnread(): void {
+  getNotifications().catch(() => undefined);
 }
 
 export function markRead(id: string) {
-  save(load().map((n) => (n.id === id ? { ...n, read: true } : n)));
+  cache = cache.map((n) => (n.id === id ? { ...n, read: true } : n));
+  changed();
+  apiFetch(`/api/v1/notificaciones/${encodeURIComponent(id)}/leida`, { method: "POST" }).catch(() => undefined);
 }
 
 export function markAllRead() {
-  save(load().map((n) => ({ ...n, read: true })));
+  cache = cache.map((n) => ({ ...n, read: true }));
+  changed();
+  apiFetch("/api/v1/notificaciones/leer-todas", { method: "POST" }).catch(() => undefined);
 }
 
 // ---------------- Preferencias ----------------
@@ -142,22 +74,21 @@ export interface Preferences {
 }
 
 const DEFAULT_PREFS: Preferences = { emailCopy: true, push: false, reminders: true };
+let prefsCache: Preferences = DEFAULT_PREFS;
 
+/** Valor actual en memoria (para el primer render); `loadPreferences` lo trae del servidor. */
 export function getPreferences(): Preferences {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    return raw ? { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Preferences) } : DEFAULT_PREFS;
-  } catch {
-    return DEFAULT_PREFS;
-  }
+  return prefsCache;
+}
+
+export async function loadPreferences(): Promise<Preferences> {
+  prefsCache = { ...DEFAULT_PREFS, ...(await apiFetch<Preferences>("/api/v1/notificaciones/preferencias")) };
+  return prefsCache;
 }
 
 export function savePreferences(prefs: Preferences) {
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    /* sin almacenamiento */
-  }
+  prefsCache = prefs;
+  apiFetch("/api/v1/notificaciones/preferencias", { method: "PUT", body: prefs }).catch(() => undefined);
 }
 
 /**
@@ -183,11 +114,11 @@ export const ARCO_LABEL: Record<ArcoRight, { title: string; help: string }> = {
   oposicion: { title: "Oposición", help: "Oponerte a un uso específico de tus datos." },
 };
 
-/** Registra la solicitud ARCO; la atiende la Unidad de Transparencia. */
+/** Registra la solicitud ARCO en identity; devuelve el folio. La atiende la Unidad de Transparencia. */
 export async function submitArcoRequest(right: ArcoRight, detail: string): Promise<string> {
-  await new Promise((r) => setTimeout(r, 700));
-  void right;
-  void detail;
-  // TODO: POST al backend. Por ahora devolvemos un folio de ejemplo.
-  return `ARCO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const result = await apiFetch<{ folio: string }>("/api/v1/privacidad/arco", {
+    method: "POST",
+    body: { right, detail: detail.trim() },
+  });
+  return result.folio;
 }

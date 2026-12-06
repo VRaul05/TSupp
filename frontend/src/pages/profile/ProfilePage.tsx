@@ -19,6 +19,7 @@ import { Toggle } from "../../components/Toggle";
 import { getCurrentUser, logout, resetDemoState } from "../../services/authService";
 import {
   getPreferences,
+  loadPreferences,
   requestPushPermission,
   savePreferences,
   type Preferences,
@@ -42,6 +43,9 @@ function ProfileMobile() {
   const user = getCurrentUser();
   const [activeCount, setActiveCount] = useState<number | null>(null);
   const [prefs, setPrefs] = useState<Preferences>(getPreferences);
+  useEffect(() => {
+    loadPreferences().then(setPrefs).catch(() => undefined);
+  }, []);
   const [pushMessage, setPushMessage] = useState("");
   const [askingPush, setAskingPush] = useState(false);
   const [arcoOpen, setArcoOpen] = useState(false);
@@ -183,7 +187,7 @@ function ProfileMobile() {
         </Button>
 
         <footer className="profile__footer">
-          <p>Mesa de Ayuda · versión de demostración</p>
+          <p>Mesa de Ayuda · TSupp</p>
           <p className="profile__ai">
             <span aria-hidden="true" /> Asistente de IA en la red interna
           </p>
@@ -195,7 +199,7 @@ function ProfileMobile() {
               navigate("/login", { replace: true });
             }}
           >
-            <RotateCcw size={12} /> Reiniciar datos de demostración
+            <RotateCcw size={12} /> Cerrar sesión en este navegador
           </button>
         </footer>
       </main>

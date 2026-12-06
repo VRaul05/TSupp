@@ -20,7 +20,7 @@ import { Button } from "../../components/Button";
 import { Toggle } from "../../components/Toggle";
 import { WebShell } from "../../components/web/WebShell";
 import { getCurrentUser, logout, resetDemoState } from "../../services/authService";
-import { getPreferences, savePreferences, type Preferences } from "../../services/notificationService";
+import { getPreferences, loadPreferences, savePreferences, type Preferences } from "../../services/notificationService";
 import { getMyTickets, TICKET_STATUS } from "../../services/ticketService";
 import { ArcoSheet } from "./ArcoSheet";
 import "./ProfileWeb.css";
@@ -38,6 +38,9 @@ export function ProfileWeb() {
   const navigate = useNavigate();
   const user = getCurrentUser();
   const [prefs, setPrefs] = useState<Preferences>(getPreferences);
+  useEffect(() => {
+    loadPreferences().then(setPrefs).catch(() => undefined);
+  }, []);
   const [activeCount, setActiveCount] = useState<number | null>(null);
   const [arcoOpen, setArcoOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
@@ -186,7 +189,7 @@ export function ProfileWeb() {
             navigate("/login", { replace: true });
           }}
         >
-          <RotateCcw size={12} /> Reiniciar datos de demostración
+          <RotateCcw size={12} /> Cerrar sesión en este navegador
         </button>
       </div>
 

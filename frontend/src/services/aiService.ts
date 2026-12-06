@@ -1,16 +1,19 @@
 /**
- * Asistente de IA (SIMULADO).
+ * Asistente de IA.
  * ------------------------------------------------------------
- * Imita lo que hará el backend con Ollama + la base de conocimiento:
- * recibe la solicitud y devuelve sugerencias paso a paso, cada una
- * con su fuente y su nivel de confianza (FR-06, FR-40, FR-42).
+ * Llama al servicio kb-ai (`POST /api/v1/ia/sugerir`, vía gateway), que
+ * busca en los documentos AUTORIZADOS de la base de conocimiento
+ * (embeddings bge-m3 en pgvector) y genera los pasos con el LLM local de
+ * Ollama (qwen3:4b-instruct). Cada sugerencia trae su fuente citada
+ * (FR-06, FR-40, FR-42).
  *
  * La IA solo SUGIERE. Nunca ejecuta acciones por su cuenta (FR-45).
  *
- * TODO (cuando el backend esté listo): reemplazar `getSuggestions`
- * por un fetch a `${import.meta.env.VITE_API_URL}/ai/suggestions`.
+ * Nota: la "confianza" se deriva de la similitud de la fuente citada y
+ * es EXPERIMENTAL: el backend aún no tiene umbrales calibrados.
  */
-import type { SupportRequest } from "./ticketService";
+import { apiFetch } from "./apiClient";
+import { SUBCATEGORIES, type SupportRequest } from "./ticketService";
 
 export type Confidence = "alta" | "media" | "baja";
 
@@ -50,173 +53,141 @@ export const ANALYSIS_STAGES = [
   },
 ];
 
-// ---------------- Base de conocimiento de ejemplo ----------------
-
-const KB: Record<string, Suggestion[]> = {
-  red: [
-    {
-      id: "kb-red-01",
-      title: "Reiniciar adaptador de red y renovar IP",
-      confidence: "alta",
-      steps: [
-        "Desconecta y vuelve a encender el interruptor de Wi-Fi en tu equipo.",
-        "Abre la terminal o símbolo del sistema y ejecuta `ipconfig /renew`.",
-        "Espera 30 segundos y reconecta a la red institucional 'CORP-WIFI'.",
-      ],
-      source: { title: "Guía de conectividad inalámbrica", docId: "TI-RED-004", section: "3.2 Renovación de IP", relevance: 0.92 },
-    },
-    {
-      id: "kb-red-02",
-      title: "Olvidar red e ingresar credenciales institucionales",
-      confidence: "media",
-      steps: [
-        "Ve a Configuración > Redes e Internet > Wi-Fi.",
-        "Selecciona 'Administrar redes conocidas' y elige 'Olvidar'.",
-        "Selecciona la red e introduce usuario y contraseña de dominio actualizados.",
-      ],
-      source: { title: "Manual de acceso a red corporativa", docId: "TI-RED-011", section: "2.1 Perfiles de red", relevance: 0.74 },
-    },
-    {
-      id: "kb-red-03",
-      title: "Verificar conflicto con el software de VPN institucional",
-      confidence: "baja",
-      steps: [
-        "Cierra sesión en el cliente VPN si está activo en segundo plano.",
-        "Desactiva temporalmente el adaptador virtual desde el panel de control.",
-        "Comprueba si la navegación en red local responde normalmente.",
-      ],
-      source: { title: "Problemas conocidos de VPN", docId: "TI-VPN-002", section: "Conflictos de adaptador", relevance: 0.51 },
-    },
-  ],
-  computadora: [
-    {
-      id: "kb-pc-01",
-      title: "Reinicio completo del equipo",
-      confidence: "alta",
-      steps: [
-        "Guarda tu trabajo y cierra todas las aplicaciones.",
-        "Selecciona Inicio > Apagar (no 'Suspender') y espera 10 segundos.",
-        "Enciende el equipo y verifica si el problema continúa.",
-      ],
-      source: { title: "Guía básica de soporte a equipos", docId: "TI-PC-001", section: "1.1 Reinicio", relevance: 0.81 },
-    },
-    {
-      id: "kb-pc-02",
-      title: "Revisar espacio libre en disco",
-      confidence: "media",
-      steps: [
-        "Abre el Explorador de archivos y entra a 'Este equipo'.",
-        "Si el disco C: tiene menos de 10% libre, vacía la Papelera y la carpeta Descargas.",
-        "Ejecuta 'Liberador de espacio en disco' desde el menú Inicio.",
-      ],
-      source: { title: "Mantenimiento preventivo de equipos", docId: "TI-PC-007", section: "Almacenamiento", relevance: 0.66 },
-    },
-  ],
-  software: [
-    {
-      id: "kb-sw-01",
-      title: "Cerrar y volver a abrir la aplicación",
-      confidence: "alta",
-      steps: [
-        "Presiona `Ctrl + Shift + Esc` para abrir el Administrador de tareas.",
-        "Busca la aplicación, selecciónala y elige 'Finalizar tarea'.",
-        "Ábrela de nuevo desde el menú Inicio.",
-      ],
-      source: { title: "Software institucional: problemas frecuentes", docId: "TI-SW-003", section: "Bloqueos", relevance: 0.84 },
-    },
-    {
-      id: "kb-sw-02",
-      title: "Buscar actualizaciones pendientes",
-      confidence: "media",
-      steps: [
-        "Abre 'Centro de software' desde el menú Inicio.",
-        "Instala las actualizaciones marcadas como obligatorias.",
-        "Reinicia el equipo cuando termine la instalación.",
-      ],
-      source: { title: "Política de actualizaciones", docId: "TI-SW-010", section: "Centro de software", relevance: 0.62 },
-    },
-  ],
-  cuenta: [
-    {
-      id: "kb-cta-01",
-      title: "Restablecer tu contraseña desde el portal de autoservicio",
-      confidence: "alta",
-      steps: [
-        "Entra al portal de contraseñas institucional desde otro equipo o tu celular.",
-        "Elige '¿Olvidaste tu contraseña?' y verifica tu identidad.",
-        "Crea una contraseña nueva de al menos 12 caracteres y espera 5 minutos antes de usarla.",
-      ],
-      source: { title: "Gestión de cuentas de dominio", docId: "TI-CTA-002", section: "Autoservicio", relevance: 0.9 },
-    },
-  ],
-  impresora: [
-    {
-      id: "kb-imp-01",
-      title: "Limpiar la cola de impresión",
-      confidence: "alta",
-      steps: [
-        "Abre Configuración > Bluetooth y dispositivos > Impresoras.",
-        "Selecciona la impresora y elige 'Abrir cola de impresión'.",
-        "Cancela todos los documentos pendientes y vuelve a imprimir.",
-      ],
-      source: { title: "Guía de impresoras de red", docId: "TI-IMP-001", section: "Cola de impresión", relevance: 0.86 },
-    },
-    {
-      id: "kb-imp-02",
-      title: "Revisar papel y tóner",
-      confidence: "media",
-      steps: [
-        "Revisa en la pantalla de la impresora si hay mensajes de error.",
-        "Verifica que la bandeja tenga papel y que no haya hojas atoradas.",
-        "Si indica tóner bajo, avisa a tu área: el cambio lo hace el técnico.",
-      ],
-      source: { title: "Guía de impresoras de red", docId: "TI-IMP-001", section: "Consumibles", relevance: 0.7 },
-    },
-  ],
-  iluminacion: [
-    {
-      id: "kb-ilu-01",
-      title: "Verificar el apagador y el interruptor del área",
-      confidence: "media",
-      steps: [
-        "Confirma que el apagador de la sala esté encendido.",
-        "Si otras luces del piso también fallan, puede ser el interruptor general: no lo manipules.",
-        "Si solo falla una lámpara, probablemente necesita cambio: crea el ticket.",
-      ],
-      source: { title: "Protocolo de mantenimiento eléctrico", docId: "MNT-ELE-003", section: "Revisión inicial", relevance: 0.64 },
-    },
-  ],
-  climatizacion: [
-    {
-      id: "kb-clima-01",
-      title: "Revisar el termostato de la sala",
-      confidence: "media",
-      steps: [
-        "Verifica que el termostato esté en modo 'Frío' o 'Auto' y no en 'Ventilador'.",
-        "Ajusta la temperatura a 23 °C y espera 10 minutos.",
-        "Confirma que puertas y ventanas estén cerradas.",
-      ],
-      source: { title: "Manual de climatización", docId: "MNT-HVAC-002", section: "Termostatos", relevance: 0.6 },
-    },
-  ],
-};
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * Devuelve sugerencias para la solicitud. Una lista vacía significa
- * "no encontré una sugerencia confiable" → se ofrece crear el ticket.
- */
 export async function getSuggestions(
   request: SupportRequest,
   onStage?: (stageIndex: number) => void,
 ): Promise<SuggestionResult> {
-  for (let i = 0; i < ANALYSIS_STAGES.length; i++) {
-    onStage?.(i);
-    await wait(900);
-  }
+  if (request.category === "otro") return { suggestions: [] };
 
-  // "Otro" lo clasifica un supervisor; no hay conocimiento que aplicar.
-  if (request.category === "otro" || !request.subcategory) return { suggestions: [] };
-  return { suggestions: KB[request.subcategory] ?? [] };
+  const { suggestions } = await askAssistant(buildQuestion(request), onStage);
+  return { suggestions };
+}
+
+// ---------------- Backend real ----------------
+
+interface BackendSource {
+  ref: string;
+  document_id: string;
+  version: number;
+  title: string;
+  section: string | null;
+  similarity: number;
+  source_url: string | null;
+}
+
+export interface BackendSuggestResponse {
+  pregunta: string;
+  estado: "respuesta_generada" | "sin_respuesta";
+  mensaje: string | null;
+  resumen: string | null;
+  sugerencias: { pasos: string[]; fuentes: string[] }[];
+  fuentes: BackendSource[];
+  modelo: string;
+  similitud_maxima: number | null;
+  advertencia?: string;
+  latencia_ms?: number;
+}
+
+export interface AssistantAnswer {
+  status: BackendSuggestResponse["estado"];
+  summary: string | null;
+  message: string | null;
+  suggestions: Suggestion[];
+  model: string;
+  warning?: string;
+}
+
+const MAX_QUESTION = 500; // límite del backend
+
+function subcategoryLabel(request: SupportRequest): string | undefined {
+  if (request.category === "otro" || !request.subcategory) return undefined;
+  return SUBCATEGORIES[request.category]?.find((s) => s.id === request.subcategory)?.label;
+}
+
+/** Arma la pregunta en lenguaje natural a partir de la solicitud. */
+export function buildQuestion(request: SupportRequest): string {
+  const parts = [
+    request.title,
+    request.description,
+    subcategoryLabel(request) && `Tipo: ${subcategoryLabel(request)}.`,
+    request.errorMessage && `Mensaje de error: ${request.errorMessage}.`,
+  ].filter(Boolean) as string[];
+  const text = parts.join(" ").replace(/\s+/g, " ").trim();
+  return text.length > MAX_QUESTION ? `${text.slice(0, MAX_QUESTION - 1)}…` : text;
+}
+
+function toConfidence(similarity: number): Confidence {
+  if (similarity >= 0.75) return "alta";
+  if (similarity >= 0.65) return "media";
+  return "baja";
+}
+
+function shortTitle(step: string): string {
+  const clean = step.replace(/`/g, "").trim();
+  const firstSentence = clean.split(/(?<=[.!?])\s/)[0];
+  return firstSentence.length <= 80 ? firstSentence : `${firstSentence.slice(0, 77)}…`;
+}
+
+/** Convierte la respuesta de kb-ai en las tarjetas que muestran las pantallas. */
+function mapAnswer(data: BackendSuggestResponse): AssistantAnswer {
+  const byRef = new Map(data.fuentes.map((f) => [f.ref, f]));
+  const suggestions: Suggestion[] = data.sugerencias.map((s, i) => {
+    const cited = s.fuentes.map((ref) => byRef.get(ref)).filter(Boolean) as BackendSource[];
+    const best = cited.sort((a, b) => b.similarity - a.similarity)[0];
+    return {
+      id: `ia-${Date.now()}-${i}`,
+      title: shortTitle(s.pasos[0] ?? "Sugerencia"),
+      confidence: toConfidence(best?.similarity ?? 0),
+      steps: s.pasos,
+      source: {
+        title: best?.title ?? "Documento autorizado",
+        docId: best ? `${best.document_id} v${best.version}` : "",
+        section: best?.section ?? "",
+        relevance: best?.similarity ?? 0,
+      },
+    };
+  });
+  return {
+    status: data.estado,
+    summary: data.resumen,
+    message: data.mensaje,
+    suggestions,
+    model: data.modelo,
+    warning: data.advertencia,
+  };
+}
+
+/**
+ * Llama al asistente RAG. Mientras espera, avanza las etapas visuales
+ * (la generación local puede tardar de 5 a 60 s según el equipo).
+ */
+export async function askAssistant(
+  question: string,
+  onStage?: (stageIndex: number) => void,
+): Promise<AssistantAnswer> {
+  let stage = 0;
+  onStage?.(stage);
+  const timer = setInterval(() => {
+    if (stage < ANALYSIS_STAGES.length - 1) onStage?.(++stage);
+  }, 2500);
+
+  try {
+    const data = await apiFetch<BackendSuggestResponse>("/api/v1/ia/sugerir", {
+      method: "POST",
+      body: { pregunta: question.slice(0, MAX_QUESTION) },
+    });
+    onStage?.(ANALYSIS_STAGES.length - 1);
+    return mapAnswer(data);
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/**
+ * Asistente dentro del ticket (portal de soporte): el servicio tickets arma la
+ * pregunta con los datos del ticket y la reenvía a kb-ai (llamada entre servicios).
+ */
+export async function askAssistantForTicket(ticketId: string): Promise<AssistantAnswer> {
+  const data = await apiFetch<BackendSuggestResponse>(`/api/v1/tickets/${encodeURIComponent(ticketId)}/sugerencias`);
+  return mapAnswer(data);
 }

@@ -1,13 +1,10 @@
 /**
- * Servicio de solicitudes y tickets (SIMULADO).
+ * Solicitudes y tickets del empleado.
  * ------------------------------------------------------------
- * Guarda los datos en localStorage para poder probar el flujo
- * completo sin backend.
- *
- * TODO (cuando el backend esté listo): reemplazar el cuerpo de las
- * funciones exportadas por llamadas a la API de FastAPI. Los tipos
- * y las pantallas no cambian.
+ * Consume el servicio `tickets` (vía gateway, /api/v1). Los catálogos, tipos
+ * y ayudantes de presentación se quedan aquí; los datos viven en el backend.
  */
+import { ApiError, apiFetch, apiUpload } from "./apiClient";
 
 // ---------------- Catálogos ----------------
 
@@ -242,6 +239,8 @@ export interface Ticket {
   closedBy?: "empleado" | "automatico";
   serviceRating?: { rating: number; comment: string };
   reopenCount?: number;
+  /** URL de descarga de cada archivo por nombre (servicio tickets). */
+  fileUrls?: Record<string, string>;
 }
 
 export interface Resolution {
@@ -271,264 +270,141 @@ export interface NewRequestInput {
   files: File[];
 }
 
-const TICKETS_KEY = "tsupp.tickets";
-const REQUESTS_KEY = "tsupp.requests";
+// ---------------- Conexión con el servicio tickets ----------------
+//
+// Todo vive en el backend (servicio tickets, a través del gateway):
+//   /api/v1/solicitudes   solicitudes de autoservicio
+//   /api/v1/tickets       tickets, conversación y acciones del empleado
+//   /api/v1/adjuntos      archivos (se suben al servidor, ya no se quedan en el navegador)
 
-/**
- * Los archivos (File) no se pueden guardar en localStorage, así que los
- * dejamos en memoria mientras la pestaña esté abierta. Con el backend real
- * se suben al servidor y esto desaparece.
- */
+interface ApiAttachment { id: string; name: string; size: number; type: string; url: string }
+interface ApiEvent {
+  id: string; kind: TicketEvent["kind"]; author: string; authorId: string | null; text: string;
+  at: string; internal: boolean; attachments: ApiAttachment[];
+}
+type ApiStatus = "nuevo" | "asignado" | "en_proceso" | "en_espera_usuario" | "resuelto" | "cerrado" | "cancelado" | "escalado";
+interface ApiTicket {
+  id: string; requestId: string | null; title: string; description: string; category: CategoryId;
+  subcategory: string | null; location: string | null; impact: Impact | null; inventoryTag: string | null;
+  priority: Priority; status: ApiStatus; statusLabel: string; createdAt: string; updatedAt: string;
+  queuePosition: number | null; estimatedResponse: string; technician: { name: string; team: string | null } | null;
+  pendingAction: string | null; attachments: ApiAttachment[]; attemptedSteps: number; suggestionIds: string[];
+  events: ApiEvent[]; resolution: { technician: string; team: string; at: string; text: string; attachments: ApiAttachment[] } | null;
+  resolvedAt: string | null; closedAt: string | null; closedBy: "empleado" | "automatico" | null;
+  serviceRating: { rating: number; comment: string } | null; reopenCount: number;
+}
+interface ApiRequest {
+  id: string; category: CategoryId; subcategory: string | null; since: string | null; scope: Scope | null;
+  errorMessage: string | null; location: string | null; impact: Impact | null; inventoryTag: string | null;
+  title: string; description: string; attachments: ApiAttachment[]; status: RequestStatus; createdAt: string;
+  resolvedAt: string | null; ticketId: string | null; feedback: Feedback | null;
+}
+
+/** El ciclo interno (8 estados) se agrupa en los 7 estados que ve el empleado. */
+const EMPLOYEE_STATUS: Record<ApiStatus, TicketStatus> = {
+  nuevo: "recibido",
+  asignado: "en_cola",
+  escalado: "en_cola",
+  en_proceso: "en_proceso",
+  en_espera_usuario: "esperando_respuesta",
+  resuelto: "resuelto",
+  cerrado: "cerrado",
+  cancelado: "cancelado",
+};
+
+const STATUS_NOTE: Partial<Record<ApiStatus, string>> = {
+  escalado: "Un supervisor está revisando tu ticket para asignarlo al especialista adecuado.",
+};
+
+const undef = <T,>(value: T | null): T | undefined => (value === null ? undefined : value);
+
+function currentUserId(): string | undefined {
+  try {
+    const raw = sessionStorage.getItem("tsupp.session");
+    return raw ? (JSON.parse(raw) as { id: string }).id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function toAttachmentMeta(a: ApiAttachment): AttachmentMeta {
+  return { name: a.name, size: a.size, type: a.type };
+}
+
+function toTicket(t: ApiTicket): Ticket {
+  const me = currentUserId();
+  return {
+    id: t.id,
+    requestId: undef(t.requestId),
+    title: t.title,
+    description: t.description,
+    category: t.category,
+    subcategory: undef(t.subcategory),
+    location: undef(t.location),
+    impact: undef(t.impact),
+    inventoryTag: undef(t.inventoryTag),
+    status: EMPLOYEE_STATUS[t.status],
+    priority: t.priority,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+    queuePosition: undef(t.queuePosition),
+    statusNote: STATUS_NOTE[t.status],
+    technician: t.technician ? { name: t.technician.name, team: t.technician.team ?? "Soporte" } : undefined,
+    pendingAction: undef(t.pendingAction),
+    responseDeadlineHours: t.status === "en_espera_usuario" ? 48 : undefined,
+    attachments: t.attachments.map((a) => a.name),
+    attemptedSteps: t.attemptedSteps,
+    suggestionIds: t.suggestionIds,
+    estimatedResponse: t.estimatedResponse,
+    events: t.events.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      author: e.authorId && e.authorId === me ? "Tú" : e.author,
+      text: e.text,
+      at: e.at,
+      attachments: e.attachments.length ? e.attachments.map((a) => a.name) : undefined,
+    })),
+    resolution: t.resolution
+      ? { ...t.resolution, attachments: t.resolution.attachments.map(toAttachmentMeta) }
+      : undefined,
+    resolvedAt: undef(t.resolvedAt),
+    closedAt: undef(t.closedAt),
+    closedBy: undef(t.closedBy),
+    serviceRating: undef(t.serviceRating),
+    reopenCount: t.reopenCount,
+    fileUrls: Object.fromEntries(
+      [...t.attachments, ...t.events.flatMap((e) => e.attachments), ...(t.resolution?.attachments ?? [])].map((a) => [a.name, a.url]),
+    ),
+  };
+}
+
+function toRequest(r: ApiRequest): SupportRequest {
+  return {
+    id: r.id,
+    category: r.category,
+    subcategory: undef(r.subcategory),
+    since: undef(r.since),
+    scope: undef(r.scope),
+    errorMessage: undef(r.errorMessage),
+    location: undef(r.location),
+    impact: undef(r.impact),
+    inventoryTag: undef(r.inventoryTag),
+    title: r.title,
+    description: r.description,
+    attachments: r.attachments.map(toAttachmentMeta),
+    status: r.status,
+    createdAt: r.createdAt,
+    resolvedAt: undef(r.resolvedAt),
+    ticketId: undef(r.ticketId),
+    feedback: undef(r.feedback),
+  };
+}
+
+/** Archivos que el empleado eligió en esta pestaña (para mostrarlos sin volver a descargarlos). */
 const filesInMemory = new Map<string, File[]>();
 
 export function getRequestFiles(requestId: string): File[] {
   return filesInMemory.get(requestId) ?? [];
-}
-
-// ---------------- Datos de ejemplo ----------------
-
-const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
-const todayAt = (h: number, m: number) => new Date(new Date().setHours(h, m, 0, 0)).toISOString();
-const daysAgo = (d: number, h = 10) => {
-  const date = new Date();
-  date.setDate(date.getDate() - d);
-  date.setHours(h, 0, 0, 0);
-  return date.toISOString();
-};
-
-const ev = (kind: TicketEvent["kind"], author: string, text: string, at: string): TicketEvent => ({
-  id: `ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-  kind,
-  author,
-  text,
-  at,
-});
-
-function seedTickets(): Ticket[] {
-  return [
-    {
-      id: "TK-1082",
-      title: "Falla de conexión Wi-Fi en Sala Magna",
-      description: "No hay internet en la Sala Magna desde la mañana.",
-      category: "ti",
-      subcategory: "red",
-      location: "Edificio A, Sala Magna",
-      status: "en_cola",
-      priority: "media",
-      createdAt: minutesAgo(25),
-      updatedAt: minutesAgo(22),
-      queuePosition: 3,
-      estimatedResponse: "~4 h hábiles",
-      attachments: ["captura_red.png"],
-      attemptedSteps: 2,
-      events: [
-        ev("sistema", "Registro del sistema", "Ticket creado con 1 captura adjunta y 2 sugerencias de autoservicio intentadas.", minutesAgo(25)),
-        ev("sistema", "Clasificación automática", "Clasificado por categoría y enviado a la fila de Redes e Infraestructura.", minutesAgo(24)),
-        ev("supervisor", "Supervisión de Mesa de Ayuda", "Prioridad asignada: Media.", minutesAgo(22)),
-      ],
-    },
-    {
-      id: "TK-1079",
-      title: "Reparación de aire acondicionado (Piso 3)",
-      description: "El aire acondicionado del piso 3 no enfría.",
-      category: "edificio",
-      subcategory: "climatizacion",
-      location: "Edificio B, piso 3",
-      status: "en_proceso",
-      priority: "alta",
-      createdAt: todayAt(9, 15),
-      updatedAt: todayAt(10, 5),
-      statusNote: "Técnico asignado en camino",
-      technician: { name: "Luis M.", team: "Mantenimiento" },
-      attachments: [],
-      events: [
-        ev("sistema", "Registro del sistema", "Ticket creado sin evidencias adjuntas.", todayAt(9, 15)),
-        ev("supervisor", "Supervisión de Mesa de Ayuda", "Prioridad asignada: Alta. Asignado a Luis M. (Mantenimiento).", todayAt(9, 40)),
-        ev("tecnico", "Luis M.", "Voy en camino a revisar el equipo del piso 3.", todayAt(10, 5)),
-      ],
-    },
-    {
-      id: "TK-1042",
-      title: "Falla de autenticación en Wi-Fi",
-      description: "No consigo conectar la laptop corporativa al Wi-Fi; dice que mis credenciales son incorrectas.",
-      category: "ti",
-      subcategory: "red",
-      status: "esperando_respuesta",
-      priority: "alta",
-      createdAt: daysAgo(1, 10),
-      updatedAt: minutesAgo(40),
-      technician: { name: "Carlos R.", team: "Redes" },
-      pendingAction:
-        "Solicitó una captura de la dirección MAC de tu equipo para autorizar el acceso.",
-      responseDeadlineHours: 48,
-      attachments: [],
-      attemptedSteps: 3,
-      events: [
-        ev("empleado", "Ana López", "No consigo conectar la laptop corporativa al Wi-Fi; dice que mis credenciales son incorrectas.", daysAgo(1, 10)),
-        ev("supervisor", "Supervisión de Mesa de Ayuda", "Prioridad asignada: Alta. Asignado a Carlos R. (Redes).", daysAgo(1, 11)),
-        ev("tecnico", "Carlos R.", "Hola Ana, para autorizar tu equipo necesito una captura de la dirección MAC. Abre la terminal y ejecuta: ipconfig /all. Envíame la línea \"Dirección física\" del adaptador Wi-Fi.", minutesAgo(40)),
-      ],
-    },
-    {
-      id: "TK-1031",
-      title: "Impresora del piso 2 no imprime",
-      description: "La impresora compartida del piso 2 marca error de papel.",
-      category: "ti",
-      subcategory: "impresora",
-      status: "resuelto",
-      priority: "baja",
-      createdAt: daysAgo(3, 9),
-      updatedAt: minutesAgo(30),
-      resolvedAt: minutesAgo(30),
-      technician: { name: "Sofía P.", team: "Soporte en sitio" },
-      attachments: [],
-      resolution: {
-        technician: "Sofía P.",
-        team: "Soporte en sitio",
-        at: minutesAgo(30),
-        text: "Se retiró una hoja atorada y se limpió el rodillo de alimentación. También se reinstaló el controlador en tu equipo. Por favor imprime una página de prueba para confirmar.",
-        attachments: [{ name: "guia_impresoras_red.pdf", size: 1.2 * 1024 * 1024, type: "application/pdf" }],
-      },
-      events: [
-        ev("sistema", "Registro del sistema", "Ticket creado.", daysAgo(3, 9)),
-        ev("supervisor", "Supervisión de Mesa de Ayuda", "Prioridad asignada: Baja. Asignado a Sofía P. (Soporte en sitio).", daysAgo(3, 10)),
-        ev("tecnico", "Sofía P.", "Marqué el ticket como resuelto. Te dejé la guía de impresoras de red.", minutesAgo(30)),
-      ],
-    },
-    {
-      id: "TK-1007",
-      title: "Cambio de cerradura en archivo",
-      description: "La cerradura del archivo no abre con la llave.",
-      category: "edificio",
-      subcategory: "cerraduras",
-      status: "cerrado",
-      priority: "media",
-      createdAt: daysAgo(5, 9),
-      updatedAt: daysAgo(3, 16),
-      resolvedAt: daysAgo(4, 12),
-      closedAt: daysAgo(3, 16),
-      closedBy: "empleado",
-      technician: { name: "Luis M.", team: "Mantenimiento" },
-      attachments: [],
-      resolution: {
-        technician: "Luis M.",
-        team: "Mantenimiento",
-        at: daysAgo(4, 12),
-        text: "Se reemplazó el cilindro de la cerradura y se entregaron dos llaves nuevas al responsable del archivo.",
-        attachments: [],
-      },
-      events: [
-        ev("sistema", "Registro del sistema", "Ticket creado.", daysAgo(5, 9)),
-        ev("tecnico", "Luis M.", "Se reemplazó el cilindro de la cerradura.", daysAgo(4, 12)),
-        ev("empleado", "Ana López", "Confirmé que el problema quedó resuelto.", daysAgo(3, 16)),
-      ],
-    },
-    {
-      id: "TK-0985",
-      title: "Lámpara fundida en recepción",
-      description: "Una lámpara del techo de recepción no enciende.",
-      category: "edificio",
-      subcategory: "iluminacion",
-      status: "cerrado",
-      priority: "baja",
-      createdAt: daysAgo(25, 9),
-      updatedAt: daysAgo(18, 10),
-      resolvedAt: daysAgo(24, 13),
-      closedAt: daysAgo(18, 10),
-      closedBy: "automatico",
-      technician: { name: "Luis M.", team: "Mantenimiento" },
-      attachments: [],
-      serviceRating: { rating: 4, comment: "Rápido, gracias." },
-      resolution: {
-        technician: "Luis M.",
-        team: "Mantenimiento",
-        at: daysAgo(24, 13),
-        text: "Se cambió la lámpara por una LED nueva.",
-        attachments: [],
-      },
-      events: [
-        ev("sistema", "Registro del sistema", "Ticket creado.", daysAgo(25, 9)),
-        ev("tecnico", "Luis M.", "Se cambió la lámpara por una LED nueva.", daysAgo(24, 13)),
-        ev("sistema", "Registro del sistema", "Cerrado automáticamente: no hubo respuesta en 5 días hábiles.", daysAgo(18, 10)),
-      ],
-    },
-    {
-      id: "TK-0998",
-      title: "Instalación de software de diseño",
-      description: "Necesito el software de diseño para un proyecto.",
-      category: "ti",
-      subcategory: "software",
-      status: "cancelado",
-      priority: "baja",
-      createdAt: daysAgo(20, 9),
-      updatedAt: daysAgo(20, 15),
-      attachments: [],
-      events: [
-        ev("sistema", "Registro del sistema", "Ticket creado.", daysAgo(20, 9)),
-        ev("empleado", "Ana López", "Cancelé el ticket: ya no es necesario.", daysAgo(20, 15)),
-      ],
-    },
-  ];
-}
-
-function seedRequests(): SupportRequest[] {
-  return [
-    {
-      id: "INC-4810",
-      category: "ti",
-      subcategory: "cuenta",
-      title: "Olvidé mi contraseña del correo",
-      description: "No recuerdo mi contraseña del correo institucional.",
-      attachments: [],
-      status: "resuelta_autoservicio",
-      createdAt: daysAgo(5, 8),
-      resolvedAt: daysAgo(5, 8),
-    },
-    {
-      id: "INC-4802",
-      category: "ti",
-      subcategory: "computadora",
-      title: "La computadora va muy lenta",
-      description: "Mi equipo tarda mucho en abrir programas.",
-      attachments: [],
-      status: "autoservicio", // nunca se decidió → "Abandonada"
-      createdAt: daysAgo(8, 12),
-    },
-  ];
-}
-
-// ---------------- Almacenamiento ----------------
-
-function load<T>(key: string, fallback: () => T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback();
-  } catch {
-    return fallback();
-  }
-}
-
-function save(key: string, value: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* sin almacenamiento */
-  }
-}
-
-/** Completa campos que no existían en versiones anteriores de la demo. */
-function normalizeTicket(t: Partial<Ticket> & { id: string }): Ticket {
-  return {
-    title: "",
-    description: "",
-    category: "otro",
-    status: "en_cola",
-    attachments: [],
-    ...t,
-    createdAt: t.createdAt ?? new Date().toISOString(),
-    updatedAt: t.updatedAt ?? t.createdAt ?? new Date().toISOString(),
-    events: t.events ?? [],
-  } as Ticket;
 }
 
 /** Suma días hábiles (lunes a viernes) a una fecha. */
@@ -563,35 +439,7 @@ export function canReopen(ticket: Ticket): boolean {
   return deadline !== null && deadline.getTime() > Date.now();
 }
 
-/** Simula el proceso del servidor que cierra los tickets resueltos sin respuesta. */
-function applyAutoClose(ticket: Ticket): Ticket {
-  const limit = autoCloseDate(ticket);
-  if (!limit || limit.getTime() > Date.now()) return ticket;
-  const at = limit.toISOString();
-  return {
-    ...ticket,
-    status: "cerrado",
-    closedAt: at,
-    closedBy: "automatico",
-    updatedAt: at,
-    events: [
-      ...ticket.events,
-      ev("sistema", "Registro del sistema", `Cerrado automáticamente: no hubo respuesta en ${AUTO_CLOSE_BUSINESS_DAYS} días hábiles.`, at),
-    ],
-  };
-}
-
-function loadTickets(): Ticket[] {
-  return load<Ticket[]>(TICKETS_KEY, seedTickets).map(normalizeTicket).map(applyAutoClose);
-}
-
-function loadRequests(): SupportRequest[] {
-  return load<SupportRequest[]>(REQUESTS_KEY, seedRequests);
-}
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** Tiempo de respuesta ESTIMADO según la categoría (luego vendrá del SLA configurado). */
+/** Tiempo de respuesta ESTIMADO según la categoría (el backend envía el valor vigente). */
 export const ESTIMATES: Record<CategoryId, string> = {
   ti: "Menos de 2 horas",
   edificio: "Menos de 4 horas",
@@ -601,46 +449,30 @@ export const ESTIMATES: Record<CategoryId, string> = {
 // ---------------- Solicitudes ----------------
 
 export async function createRequest(input: NewRequestInput): Promise<SupportRequest> {
-  await wait(600);
-  const requests = loadRequests();
-  const nextNumber = Math.max(4820, ...requests.map((r) => Number(r.id.slice(4)) || 0)) + 1;
-
-  const request: SupportRequest = {
-    id: `INC-${nextNumber}`,
-    category: input.category,
-    subcategory: input.subcategory,
-    since: input.since,
-    scope: input.scope,
-    errorMessage: input.errorMessage,
-    location: input.location,
-    impact: input.impact,
-    inventoryTag: input.inventoryTag,
-    title: input.title.trim(),
-    description: input.description.trim(),
-    attachments: input.files.map((f) => ({ name: f.name, size: f.size, type: f.type })),
-    status: "autoservicio",
-    createdAt: new Date().toISOString(),
-  };
-
-  filesInMemory.set(request.id, input.files);
-  save(REQUESTS_KEY, [request, ...requests]);
-  return request;
+  const { files, ...data } = input;
+  const created = await apiFetch<ApiRequest>("/api/v1/solicitudes", {
+    method: "POST",
+    body: { ...data, title: data.title.trim(), description: data.description.trim() },
+  });
+  if (files.length) {
+    await apiUpload(`/api/v1/solicitudes/${created.id}/adjuntos`, files);
+    filesInMemory.set(created.id, files);
+    return toRequest(await apiFetch<ApiRequest>(`/api/v1/solicitudes/${created.id}`));
+  }
+  return toRequest(created);
 }
 
 export async function getRequest(id: string): Promise<SupportRequest | null> {
-  await wait(150);
-  return loadRequests().find((r) => r.id === id) ?? null;
+  try {
+    return toRequest(await apiFetch<ApiRequest>(`/api/v1/solicitudes/${encodeURIComponent(id)}`));
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
 }
 
 export async function getMyRequests(): Promise<SupportRequest[]> {
-  await wait(200);
-  return loadRequests();
-}
-
-function updateRequest(id: string, changes: Partial<SupportRequest>) {
-  const updated = loadRequests().map((r) => (r.id === id ? { ...r, ...changes } : r));
-  save(REQUESTS_KEY, updated);
-  return updated.find((r) => r.id === id) ?? null;
+  return (await apiFetch<ApiRequest[]>("/api/v1/solicitudes")).map(toRequest);
 }
 
 /** Una solicitud sin decisión por más de 24 h se considera abandonada. */
@@ -653,123 +485,67 @@ export function isAbandoned(request: SupportRequest): boolean {
 
 /** FR-07/FR-08: el empleado indica que la sugerencia lo resolvió. */
 export async function markResolvedBySelfService(id: string): Promise<void> {
-  await wait(400);
-  updateRequest(id, { status: "resuelta_autoservicio", resolvedAt: new Date().toISOString() });
+  await apiFetch(`/api/v1/solicitudes/${encodeURIComponent(id)}/resuelta`, { method: "POST" });
 }
 
 /** FR-08: calificación opcional. No modifica la base de conocimiento automáticamente. */
 export async function sendFeedback(id: string, feedback: Feedback): Promise<void> {
-  await wait(500);
-  updateRequest(id, { feedback });
+  await apiFetch(`/api/v1/solicitudes/${encodeURIComponent(id)}/feedback`, { method: "POST", body: feedback });
 }
 
-/** FR-09: no se resolvió → se crea el ticket con todo el contexto. */
+/** FR-09: no se resolvió → el servicio tickets crea el ticket y lo asigna automáticamente. */
 export async function escalateToTicket(
   requestId: string,
   context: { suggestionIds: string[]; attemptedSteps: number },
 ): Promise<Ticket> {
-  await wait(900);
-  const request = await getRequest(requestId);
-  if (!request) throw new Error("Solicitud no encontrada");
-  if (request.ticketId) {
-    const existing = loadTickets().find((t) => t.id === request.ticketId);
-    if (existing) return existing; // evita crear dos tickets si se presiona dos veces
-  }
-
-  const tickets = loadTickets();
-  const nextNumber = Math.max(1082, ...tickets.map((t) => Number(t.id.slice(3)) || 0)) + 1;
-  const now = new Date().toISOString();
-  const files = request.attachments.length;
-
-  const ticket: Ticket = {
-    id: `TK-${nextNumber}`,
-    requestId,
-    title: request.title,
-    description: request.description,
-    category: request.category,
-    subcategory: request.subcategory,
-    location: request.location,
-    impact: request.impact,
-    inventoryTag: request.inventoryTag,
-    status: "recibido",
-    createdAt: now,
-    updatedAt: now,
-    queuePosition: tickets.filter((t) => t.status === "en_cola" || t.status === "recibido").length + 1,
-    attachments: request.attachments.map((a) => a.name),
-    attemptedSteps: context.attemptedSteps,
-    suggestionIds: context.suggestionIds,
-    estimatedResponse: ESTIMATES[request.category],
-    events: [
-      ev(
-        "sistema",
-        "Registro del sistema",
-        `Ticket creado a partir de la solicitud ${requestId} con ${files} ${files === 1 ? "archivo adjunto" : "archivos adjuntos"} y ${context.attemptedSteps} ${context.attemptedSteps === 1 ? "sugerencia intentada" : "sugerencias intentadas"}.`,
-        now,
-      ),
-      ev("empleado", "Tú", request.description, now),
-    ],
-  };
-
-  save(TICKETS_KEY, [ticket, ...tickets]);
-  updateRequest(requestId, { status: "escalada", ticketId: ticket.id });
-  return ticket;
+  return toTicket(await apiFetch<ApiTicket>(`/api/v1/solicitudes/${encodeURIComponent(requestId)}/escalar`, {
+    method: "POST",
+    body: context,
+  }));
 }
 
 // ---------------- Tickets ----------------
 
 export async function getMyTickets(): Promise<Ticket[]> {
-  await wait(250);
-  return loadTickets();
+  return (await apiFetch<ApiTicket[]>("/api/v1/tickets")).map(toTicket);
 }
 
 export async function getTicket(id: string): Promise<Ticket | null> {
-  await wait(150);
-  return loadTickets().find((t) => t.id === id) ?? null;
+  try {
+    return toTicket(await apiFetch<ApiTicket>(`/api/v1/tickets/${encodeURIComponent(id)}`));
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
 }
 
-function updateTicket(id: string, change: (t: Ticket) => Ticket): Ticket {
-  let result: Ticket | null = null;
-  const tickets = loadTickets().map((t) => {
-    if (t.id !== id) return t;
-    result = { ...change(t), updatedAt: new Date().toISOString() };
-    return result;
-  });
-  if (!result) throw new Error("Ticket no encontrado");
-  save(TICKETS_KEY, tickets);
-  return result;
+/** Sube archivos y los asocia al último mensaje que escribió el usuario. */
+async function attachToLastOwnEvent(ticket: ApiTicket, files: File[]): Promise<ApiTicket> {
+  if (!files.length) return ticket;
+  const me = currentUserId();
+  const mine = [...ticket.events].reverse().find((e) => e.authorId === me && !e.internal);
+  await apiUpload(
+    `/api/v1/tickets/${encodeURIComponent(ticket.id)}/adjuntos${mine ? `?event_id=${mine.id}` : ""}`,
+    files,
+  );
+  return apiFetch<ApiTicket>(`/api/v1/tickets/${encodeURIComponent(ticket.id)}`);
 }
 
 /**
  * FR-15: el empleado agrega un comentario. Si el técnico esperaba su
- * respuesta, el ticket regresa a "En proceso".
+ * respuesta, el servicio regresa el ticket a "En proceso".
  */
 export async function addComment(id: string, text: string, files: File[]): Promise<Ticket> {
-  await wait(500);
-  return updateTicket(id, (t) => ({
-    ...t,
-    status: t.status === "esperando_respuesta" ? "en_proceso" : t.status,
-    pendingAction: t.status === "esperando_respuesta" ? undefined : t.pendingAction,
-    events: [
-      ...t.events,
-      {
-        ...ev("empleado", "Tú", text.trim(), new Date().toISOString()),
-        attachments: files.map((f) => f.name),
-      },
-    ],
-  }));
+  const ticket = await apiFetch<ApiTicket>(`/api/v1/tickets/${encodeURIComponent(id)}/comentarios`, {
+    method: "POST",
+    body: { text: text.trim() },
+  });
+  return toTicket(await attachToLastOwnEvent(ticket, files));
 }
 
 /** FR-15: el empleado confirma que quedó resuelto → Cerrado. */
 export async function confirmResolution(id: string): Promise<Ticket> {
-  await wait(500);
-  const now = new Date().toISOString();
-  return updateTicket(id, (t) => ({
-    ...t,
-    status: "cerrado",
-    closedAt: now,
-    closedBy: "empleado",
-    events: [...t.events, ev("empleado", "Tú", "Confirmé que el problema quedó resuelto.", now)],
-  }));
+  return toTicket(await apiFetch<ApiTicket>(`/api/v1/tickets/${encodeURIComponent(id)}/confirmar`, { method: "POST" }));
 }
 
 /**
@@ -777,46 +553,25 @@ export async function confirmResolution(id: string): Promise<Ticket> {
  * El ticket regresa a "En proceso" con el mismo técnico.
  */
 export async function reopenTicket(id: string, reason: string, files: File[]): Promise<Ticket> {
-  await wait(700);
-  const current = loadTickets().find((t) => t.id === id);
-  if (!current || !canReopen(current)) {
-    throw new Error("Este ticket ya no se puede reabrir");
-  }
-  const now = new Date().toISOString();
-  return updateTicket(id, (t) => ({
-    ...t,
-    status: "en_proceso",
-    closedAt: undefined,
-    closedBy: undefined,
-    resolvedAt: undefined,
-    reopenCount: (t.reopenCount ?? 0) + 1,
-    events: [
-      ...t.events,
-      {
-        ...ev("empleado", "Tú", `Reabrí el ticket: ${reason.trim()}`, now),
-        attachments: files.map((f) => f.name),
-      },
-      ev("sistema", "Registro del sistema", `Ticket reabierto y regresado a ${t.technician?.name ?? "la fila de atención"}.`, now),
-    ],
-  }));
+  const ticket = await apiFetch<ApiTicket>(`/api/v1/tickets/${encodeURIComponent(id)}/reabrir`, {
+    method: "POST",
+    body: { reason: reason.trim() },
+  });
+  return toTicket(await attachToLastOwnEvent(ticket, files));
 }
 
 /** Calificación del servicio técnico (opcional, se puede enviar una vez). */
 export async function rateService(id: string, rating: number, comment: string): Promise<Ticket> {
-  await wait(500);
-  return updateTicket(id, (t) => ({ ...t, serviceRating: { rating, comment: comment.trim() } }));
+  return toTicket(await apiFetch<ApiTicket>(`/api/v1/tickets/${encodeURIComponent(id)}/calificar`, {
+    method: "POST",
+    body: { rating, comment: comment.trim() },
+  }));
 }
 
 export async function cancelTicket(id: string, reason: string): Promise<Ticket> {
-  await wait(500);
-  return updateTicket(id, (t) => ({
-    ...t,
-    status: "cancelado",
-    pendingAction: undefined,
-    events: [
-      ...t.events,
-      ev("empleado", "Tú", `Cancelé el ticket${reason ? `: ${reason}` : "."}`, new Date().toISOString()),
-    ],
+  return toTicket(await apiFetch<ApiTicket>(`/api/v1/tickets/${encodeURIComponent(id)}/cancelar`, {
+    method: "POST",
+    body: { reason: reason.trim() },
   }));
 }
 
