@@ -462,6 +462,41 @@ export function NewRequestWeb({
               <EvidencePicker files={form.files} onChange={(f) => update("files", f)} dropzone />
             </div>
           </WebCard>
+
+          {/* ---------- Acciones al final del formulario ---------- */}
+          <WebCard className="nrw-actions">
+            {submitError && (
+              <Alert tone="error" icon={<CircleAlert size={16} />}>
+                <p>{submitError}</p>
+              </Alert>
+            )}
+            <div className="nrw-actions__row">
+              <div className="nrw-actions__info">
+                <p className="nrw-summary__note">
+                  <Cpu size={13} /> Al enviar, el asistente de IA local buscará soluciones antes de
+                  asignar a un técnico.
+                </p>
+                {savedAt && (
+                  <p className="nrw-saved" role="status">
+                    <Check size={13} /> Borrador guardado a las {savedAt} (sin archivos).
+                  </p>
+                )}
+              </div>
+              <div className="nrw-actions__buttons">
+                <Button variant="outlined" leadingIcon={<Save size={16} />} onClick={handleSaveDraft} disabled={submitting}>
+                  Guardar borrador
+                </Button>
+                <Button
+                  onClick={onSubmit}
+                  loading={submitting}
+                  loadingText="Enviando…"
+                  icon={<Sparkles size={18} />}
+                >
+                  Enviar y ver sugerencias
+                </Button>
+              </div>
+            </div>
+          </WebCard>
         </div>
 
         {/* ---------- Derecha: resumen ---------- */}
@@ -518,6 +553,7 @@ export function NewRequestWeb({
                   : "Elige una categoría para ver el tiempo estimado."}
               </p>
             </div>
+
 
             {submitError && (
               <Alert tone="error" icon={<CircleAlert size={16} />}>
