@@ -1,16 +1,15 @@
 /**
- * Servicio de autenticación (SIMULADO).
+ * Autenticación contra el servicio identity (a través del gateway).
  * ------------------------------------------------------------
- * Mientras el backend (FastAPI) no tenga listo el endpoint de login,
- * esta función imita su comportamiento para poder probar las pantallas.
- *
- * Cuenta de prueba:  usuario.demo@institucion.mx  /  Demo1234
- * Tras 3 intentos fallidos la cuenta se bloquea 15 minutos.
- *
- * TODO (cuando el backend esté listo): reemplazar el cuerpo de `login`
- * por un fetch a `${import.meta.env.VITE_API_URL}/auth/login` y mapear
- * la respuesta al tipo `LoginResult`. Las pantallas no cambian.
+ *   POST /api/v1/auth/login            → JWT
+ *   GET  /api/v1/auth/me               → datos del usuario (incluye aviso de privacidad)
+ *   POST /api/v1/auth/me/privacidad    → registra la aceptación del aviso
+ *   POST /api/v1/auth/logout           → revoca la sesión
+ * El bloqueo tras intentos fallidos lo aplica identity (5 intentos / 15 min).
+ * Por seguridad responde siempre "credenciales inválidas", sin decir si la
+ * cuenta está bloqueada.
  */
+import { ApiError, apiFetch, getToken, onUnauthorized, setToken } from "./apiClient";
 
 export interface User {
   id: string;
@@ -19,6 +18,7 @@ export interface User {
   role: "employee" | "agent" | "supervisor";
   area: string;
   sede?: string;
+  privacyAccepted: boolean;
 }
 
 export type LoginResult =
@@ -26,119 +26,114 @@ export type LoginResult =
   | { ok: false; reason: "invalid"; attemptsLeft: number }
   | { ok: false; reason: "locked"; unlockAt: number };
 
-const MAX_ATTEMPTS = 3;
-const LOCK_MINUTES = 15;
-const DEMO_EMAIL = "usuario.demo@institucion.mx";
-const DEMO_PASSWORD = "Demo1234";
-
-const PRIVACY_KEY = "tsupp.privacyAccepted";
-const LOCK_KEY = "tsupp.loginLock";
+/** Copia del perfil durante la sesión (sessionStorage; la fuente de verdad es identity). */
 const SESSION_KEY = "tsupp.session";
 
-// --- Pequeños ayudantes para localStorage (puede fallar en modo privado) ---
-function readStorage<T>(key: string, fallback: T): T {
+interface BackendUser {
+  id: string;
+  name: string;
+  email: string;
+  role: "employee" | "support_agent" | "supervisor";
+  is_active: boolean;
+  privacy_accepted: boolean;
+}
+
+const ROLE_MAP: Record<BackendUser["role"], User["role"]> = {
+  employee: "employee",
+  support_agent: "agent",
+  supervisor: "supervisor",
+};
+
+const AREA_BY_ROLE: Record<User["role"], string> = {
+  employee: "Cuenta institucional",
+  agent: "Soporte técnico",
+  supervisor: "Supervisión",
+};
+
+function readSession(): User | null {
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    return raw ? (JSON.parse(raw) as User) : null;
   } catch {
-    return fallback;
+    return null;
   }
 }
 
-function writeStorage(key: string, value: unknown) {
+function saveSession(user: User | null) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    if (user) sessionStorage.setItem(SESSION_KEY, JSON.stringify(user));
+    else sessionStorage.removeItem(SESSION_KEY);
   } catch {
-    /* sin almacenamiento: seguimos sin guardar */
+    /* sin almacenamiento */
   }
 }
 
-type LockState = Record<string, { failed: number; unlockAt?: number }>;
+function toUser(me: BackendUser): User {
+  const role = ROLE_MAP[me.role] ?? "employee";
+  return { id: me.id, name: me.name, email: me.email, role, area: AREA_BY_ROLE[role], privacyAccepted: me.privacy_accepted };
+}
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Si el backend invalida la sesión, se borra también el perfil guardado. */
+onUnauthorized(() => saveSession(null));
 
 export async function login(email: string, password: string): Promise<LoginResult> {
-  await wait(700); // simula la latencia de red
-
-  const key = email.trim().toLowerCase();
-  const locks = readStorage<LockState>(LOCK_KEY, {});
-  const entry = locks[key] ?? { failed: 0 };
-
-  // ¿Sigue bloqueada?
-  if (entry.unlockAt && entry.unlockAt > Date.now()) {
-    return { ok: false, reason: "locked", unlockAt: entry.unlockAt };
+  try {
+    const { access_token } = await apiFetch<{ access_token: string }>("/api/v1/auth/login", {
+      method: "POST",
+      body: { email: email.trim(), password },
+      auth: false,
+    });
+    setToken(access_token);
+    const user = toUser(await apiFetch<BackendUser>("/api/v1/auth/me"));
+    saveSession(user);
+    return { ok: true, user, privacyAccepted: user.privacyAccepted };
+  } catch (err) {
+    setToken(null);
+    if (err instanceof ApiError && (err.status === 401 || err.status === 422)) {
+      return { ok: false, reason: "invalid", attemptsLeft: 3 };
+    }
+    if (err instanceof ApiError && err.status === 429) {
+      return { ok: false, reason: "locked", unlockAt: Date.now() + 60_000 };
+    }
+    throw err;
   }
-
-  if (key === DEMO_EMAIL && password === DEMO_PASSWORD) {
-    delete locks[key];
-    writeStorage(LOCK_KEY, locks);
-    return {
-      ok: true,
-      user: saveSession({
-        id: "u-001",
-        name: "Ana López",
-        email: DEMO_EMAIL,
-        role: "employee",
-        area: "Dirección Administrativa",
-        sede: "Oficinas centrales",
-      }),
-      privacyAccepted: readStorage<boolean>(PRIVACY_KEY, false),
-    };
-  }
-
-  // Credenciales incorrectas
-  const failed = (entry.unlockAt ? 0 : entry.failed) + 1;
-  if (failed >= MAX_ATTEMPTS) {
-    const unlockAt = Date.now() + LOCK_MINUTES * 60_000;
-    locks[key] = { failed, unlockAt };
-    writeStorage(LOCK_KEY, locks);
-    return { ok: false, reason: "locked", unlockAt };
-  }
-
-  locks[key] = { failed };
-  writeStorage(LOCK_KEY, locks);
-  return { ok: false, reason: "invalid", attemptsLeft: MAX_ATTEMPTS - failed };
-}
-
-// --- Sesión (simulada). Con el backend real aquí se guardaría el token. ---
-function saveSession(user: User): User {
-  writeStorage(SESSION_KEY, user);
-  return user;
 }
 
 export function getCurrentUser(): User | null {
-  return readStorage<User | null>(SESSION_KEY, null);
+  return getToken() ? readSession() : null;
+}
+
+/** Vuelve a leer el perfil desde identity (p. ej. al recargar la página). */
+export async function refreshCurrentUser(): Promise<User | null> {
+  if (!getToken()) return null;
+  try {
+    const user = toUser(await apiFetch<BackendUser>("/api/v1/auth/me"));
+    saveSession(user);
+    return user;
+  } catch {
+    return null;
+  }
 }
 
 export function logout() {
-  try {
-    localStorage.removeItem(SESSION_KEY);
-  } catch {
-    /* nada */
+  if (getToken()) {
+    // Revoca la sesión en identity; si falla, igual se cierra localmente.
+    apiFetch("/api/v1/auth/logout", { method: "POST" }).catch(() => undefined);
   }
+  setToken(null);
+  saveSession(null);
 }
 
 export function hasAcceptedPrivacy(): boolean {
-  return readStorage<boolean>(PRIVACY_KEY, false);
+  return readSession()?.privacyAccepted ?? false;
 }
 
 export async function acceptPrivacyNotice(): Promise<void> {
-  await wait(300);
-  // TODO: POST al backend para registrar fecha/versión aceptada.
-  writeStorage(PRIVACY_KEY, true);
+  const user = toUser(await apiFetch<BackendUser>("/api/v1/auth/me/privacidad", { method: "POST" }));
+  saveSession(user);
 }
 
-/** Solo para pruebas: limpia bloqueos y aceptación del aviso. */
+/** Cierra la sesión local (se usaba para "reiniciar la demo"). */
 export function resetDemoState() {
-  try {
-    localStorage.removeItem(LOCK_KEY);
-    localStorage.removeItem(PRIVACY_KEY);
-    localStorage.removeItem(SESSION_KEY);
-    localStorage.removeItem("tsupp.tickets");
-    localStorage.removeItem("tsupp.requests");
-    localStorage.removeItem("tsupp.notifications");
-    localStorage.removeItem("tsupp.preferences");
-  } catch {
-    /* nada */
-  }
+  logout();
 }

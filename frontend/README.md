@@ -1,32 +1,38 @@
-# React + TypeScript + Vite
+# TSupp · frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Aplicación React 19 + TypeScript + Vite con dos portales:
 
-Currently, two official plugins are available:
+| Ruta | Portal | Quién |
+|---|---|---|
+| `/login`, `/inicio`, `/nueva-solicitud`, `/mis-tickets`, `/tickets/:id`, `/notificaciones`, `/perfil` | Portal del empleado | `employee` |
+| `/soporte/acceso`, `/soporte/tickets`, `/soporte/registro`, `/soporte/tickets/:id`, `/soporte/conocimiento` | Consola de soporte | `support_agent`, `supervisor` |
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Todos los datos vienen de los servicios del backend a través del gateway (`/api/v1`):
 
-## React Compiler
+| Archivo | Servicio |
+|---|---|
+| `src/services/apiClient.ts` | Cliente HTTP común: token, errores, subida y descarga de archivos |
+| `src/services/authService.ts` | identity: login, perfil, aviso de privacidad, logout |
+| `src/services/ticketService.ts` | tickets: solicitudes, tickets y adjuntos del empleado |
+| `src/services/notificationService.ts` | tickets: notificaciones y preferencias · identity: ARCO |
+| `src/services/aiService.ts` | kb-ai: sugerencias RAG · tickets → kb-ai en el ticket |
+| `src/support/context/AppContext.tsx` | tickets: consola de soporte |
+| `src/support/context/KnowledgeContext.tsx` | kb-ai: base de conocimiento y autorización |
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+En el navegador solo se guarda el token de sesión (`sessionStorage`).
 
-## Expanding the Oxlint configuration
+## Ejecutar
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+En producción y para la demostración, el frontend se construye dentro de Docker
+(`docker compose up`, ver el README de la raíz) y se sirve detrás del gateway.
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+Para desarrollar con recarga en caliente (con el sistema levantado en Docker):
+
+```sh
+npm ci
+npm run dev       # http://localhost:5173; /api se redirige a http://127.0.0.1:8080
+npm run build
+npm run lint
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Para cambiar el destino del proxy, copia `.env.example` a `.env.local` y ajusta `TSUPP_GATEWAY_URL`.

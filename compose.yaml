@@ -1,26 +1,193 @@
+# TSupp · arquitectura orientada a servicios
+#
+#   docker compose up -d --build        → levanta todo el sistema
+#   http://localhost:8080               → aplicación (a través del gateway)
+#   http://localhost:8080/docs/         → contratos OpenAPI de cada servicio
+#
+# Cada servicio tiene su propia base de datos en una red aislada: solo ese
+# servicio puede alcanzarla. Los servicios se comunican entre sí por HTTP en
+# la red "services" y se descubren a través del registro (registry).
+
+name: tsupp
+
+x-service-env: &service-env
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Define INTERNAL_SERVICE_TOKEN en .env}
+  REGISTRY_URL: http://registry:8000
+  FRONTEND_ORIGIN: http://localhost:${GATEWAY_PORT:-8080}
+
 services:
-  db:
-    image: pgvector/pgvector:pg16
-    container_name: tsupp-db
-
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-
+  # ───────────────────────── Punto de entrada ─────────────────────────
+  gateway:
+    build: ./infrastructure/gateway
     ports:
-      - "${POSTGRES_PORT}:5432"
-
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
+      - "${GATEWAY_PORT:-8080}:80"
+    depends_on:
+      frontend: { condition: service_healthy }
+      identity: { condition: service_healthy }
+      kb-ai: { condition: service_healthy }
+      tickets: { condition: service_healthy }
+      registry: { condition: service_healthy }
+    networks: [edge]
     restart: unless-stopped
 
+  frontend:
+    build: ./frontend
+    networks: [edge]
+    restart: unless-stopped
+
+  # ───────────────────────── Registro de servicios ─────────────────────────
+  registry:
+    build: ./services/registry
+    environment:
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      REGISTRY_TTL_SECONDS: "30"
+      FRONTEND_ORIGIN: http://localhost:${GATEWAY_PORT:-8080}
+    networks: [edge, services]
+    restart: unless-stopped
+
+  # ───────────────────────── identity ─────────────────────────
+  identity:
+    build: ./services/identity
+    environment:
+      <<: *service-env
+      SERVICE_URL: http://identity:8000
+      DATABASE_URL: postgresql+psycopg://identity:${IDENTITY_DB_PASSWORD:?}@identity-db:5432/identity
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
+      JWT_ISSUER: tsupp
+      INSTITUTIONAL_EMAIL_DOMAIN: ${INSTITUTIONAL_EMAIL_DOMAIN:?Define INSTITUTIONAL_EMAIL_DOMAIN en .env}
+      PASSWORD_RESET_BASE_URL: http://localhost:${GATEWAY_PORT:-8080}/reset-password
+      BOOTSTRAP_SUPERVISOR_NAME: ${BOOTSTRAP_SUPERVISOR_NAME:-Supervisor}
+      BOOTSTRAP_SUPERVISOR_EMAIL: ${BOOTSTRAP_SUPERVISOR_EMAIL:-}
+      BOOTSTRAP_SUPERVISOR_PASSWORD: ${BOOTSTRAP_SUPERVISOR_PASSWORD:-}
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-false}
+      DEMO_USERS_PASSWORD: ${DEMO_USERS_PASSWORD:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    depends_on:
+      identity-db: { condition: service_healthy }
+      registry: { condition: service_healthy }
+    networks: [edge, services, identity-data]
+    restart: unless-stopped
+
+  identity-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: identity
+      POSTGRES_USER: identity
+      POSTGRES_PASSWORD: ${IDENTITY_DB_PASSWORD}
+    volumes: [identity-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U identity -d identity"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [identity-data]
+    restart: unless-stopped
+
+  # ───────────────────────── kb-ai ─────────────────────────
+  kb-ai:
+    build: ./services/kb-ai
+    environment:
+      <<: *service-env
+      SERVICE_URL: http://kb-ai:8000
+      DATABASE_URL: postgresql+psycopg://kbai:${KB_DB_PASSWORD:?}@kb-db:5432/kbai
+      IDENTITY_URL: http://identity:8000
+      TSUPP_OLLAMA_URL: ${TSUPP_OLLAMA_URL:-http://ollama:11434}
+      TSUPP_AI_MODEL: ${TSUPP_AI_MODEL:-qwen3:4b-instruct}
+      TSUPP_EMBED_MODEL: ${TSUPP_EMBED_MODEL:-bge-m3}
+      TSUPP_AI_MIN_SIMILARITY: ${TSUPP_AI_MIN_SIMILARITY:-0.60}
+      KB_AUTO_IMPORT: "true"
+    depends_on:
+      kb-db: { condition: service_healthy }
+      identity: { condition: service_healthy }
+      ollama-init: { condition: service_completed_successfully }
+    networks: [edge, services, kb-data, ai]
+    restart: unless-stopped
+
+  kb-db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: kbai
+      POSTGRES_USER: kbai
+      POSTGRES_PASSWORD: ${KB_DB_PASSWORD}
+    volumes: [kb-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kbai -d kbai"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [kb-data]
+    restart: unless-stopped
+
+  # IA local: los datos institucionales NO salen de la red interna.
+  ollama:
+    image: ollama/ollama:latest
+    volumes: [ollama-models:/root/.ollama]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    networks: [ai]
+    restart: unless-stopped
+
+  # Descarga los modelos una sola vez (≈3.7 GB) y termina.
+  ollama-init:
+    image: ollama/ollama:latest
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull ${TSUPP_EMBED_MODEL:-bge-m3} && ollama pull ${TSUPP_AI_MODEL:-qwen3:4b-instruct}"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    depends_on:
+      ollama: { condition: service_healthy }
+    networks: [ai]
+    restart: "no"
+
+  # ───────────────────────── tickets ─────────────────────────
+  tickets:
+    build: ./services/tickets
+    environment:
+      <<: *service-env
+      SERVICE_URL: http://tickets:8000
+      DATABASE_URL: postgresql+psycopg://tickets:${TICKETS_DB_PASSWORD:?}@tickets-db:5432/tickets
+      IDENTITY_URL: http://identity:8000
+      KB_AI_URL: http://kb-ai:8000
+    volumes: [ticket-attachments:/data/attachments]
+    depends_on:
+      tickets-db: { condition: service_healthy }
+      identity: { condition: service_healthy }
+    networks: [edge, services, tickets-data]
+    restart: unless-stopped
+
+  tickets-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: tickets
+      POSTGRES_USER: tickets
+      POSTGRES_PASSWORD: ${TICKETS_DB_PASSWORD}
+    volumes: [tickets-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tickets -d tickets"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [tickets-data]
+    restart: unless-stopped
+
+networks:
+  edge: {}            # gateway ↔ frontend ↔ servicios
+  services: {}        # llamadas entre servicios y registro
+  ai: {}              # kb-ai ↔ ollama (necesita internet solo para descargar modelos)
+  identity-data: { internal: true }   # solo identity ↔ identity-db
+  kb-data: { internal: true }         # solo kb-ai ↔ kb-db
+  tickets-data: { internal: true }    # solo tickets ↔ tickets-db
+
 volumes:
-  postgres_data:
+  identity-db:
+  kb-db:
+  tickets-db:
+  ticket-attachments:
+  ollama-models:

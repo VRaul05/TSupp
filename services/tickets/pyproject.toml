@@ -1,0 +1,26 @@
+# Archivo de build del servicio tickets.
+# Las dependencias se mantienen idénticas a requirements.txt (el Dockerfile instala desde ahí).
+[project]
+name = "tsupp-tickets"
+version = "1.0.0"
+description = "Atención de solicitudes: autoservicio, ciclo de vida de tickets, asignación por carga, adjuntos y notificaciones"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.141.1",
+    "uvicorn==0.52.4",
+    "SQLAlchemy==2.0.52",
+    "alembic==1.20.0",
+    "psycopg[binary]==3.3.5",
+    "pydantic==2.13.5",
+    "pydantic-settings==2.15.0",
+    "httpx==0.28.1",
+    "python-multipart==0.0.20",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.0.2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
