@@ -40,7 +40,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  max-width: 760px;
+  max-width: none;
   padding: 6px 6px 6px var(--space-4);
   border: 1.5px solid var(--color-primary-soft);
   border-radius: var(--radius-md);
