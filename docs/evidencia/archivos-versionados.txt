@@ -13,6 +13,9 @@ docs/contratos/registry.json
 docs/contratos/tickets.json
 docs/criterios-soa.md
 docs/desarrollo.md
+docs/ejemplos/README.md
+docs/ejemplos/kb-conexion-vpn.md
+docs/ejemplos/usuarios-ejemplo.csv
 docs/evidencia/archivos-versionados.txt
 docs/evidencia/ejecucion.md
 docs/ia-y-conocimiento.md
@@ -133,6 +136,7 @@ frontend/src/pages/ticket-detail/TicketDetailPage.css
 frontend/src/pages/ticket-detail/TicketDetailPage.tsx
 frontend/src/pages/ticket-detail/TicketDetailWeb.css
 frontend/src/pages/ticket-detail/TicketDetailWeb.tsx
+frontend/src/services/adminService.ts
 frontend/src/services/aiService.ts
 frontend/src/services/apiClient.ts
 frontend/src/services/authService.ts
@@ -144,6 +148,7 @@ frontend/src/styles/tokens.css
 frontend/src/support/SupportApp.tsx
 frontend/src/support/components/AttachmentFiles.tsx
 frontend/src/support/components/AttachmentPicker.tsx
+frontend/src/support/components/KbUploadModal.tsx
 frontend/src/support/components/Layout.tsx
 frontend/src/support/components/TicketActionSheets.tsx
 frontend/src/support/components/TicketAttachments.tsx
@@ -160,13 +165,17 @@ frontend/src/support/data/tickets.ts
 frontend/src/support/i18n/es.json
 frontend/src/support/i18n/index.ts
 frontend/src/support/pages/Access.tsx
+frontend/src/support/pages/Dashboard.tsx
+frontend/src/support/pages/DataExplorer.tsx
 frontend/src/support/pages/Knowledge.tsx
 frontend/src/support/pages/KnowledgeArticle.tsx
 frontend/src/support/pages/Placeholder.tsx
 frontend/src/support/pages/TicketCreate.tsx
 frontend/src/support/pages/TicketDetail.tsx
 frontend/src/support/pages/Tickets.tsx
+frontend/src/support/pages/Users.tsx
 frontend/src/support/routes.tsx
+frontend/src/support/styles/admin.css
 frontend/src/support/styles/attachment-picker.css
 frontend/src/support/styles/main.css
 frontend/tsconfig.app.json
@@ -218,6 +227,7 @@ services/identity/scripts/bootstrap.py
 services/identity/scripts/create_supervisor.py
 services/identity/tests/__init__.py
 services/identity/tests/conftest.py
+services/identity/tests/test_admin_import.py
 services/identity/tests/test_auth.py
 services/identity/tests/test_internal.py
 services/kb-ai/.dockerignore
@@ -246,6 +256,7 @@ services/kb-ai/app/schemas/__init__.py
 services/kb-ai/app/services/__init__.py
 services/kb-ai/app/services/ai_rag.py
 services/kb-ai/app/services/ai_validation.py
+services/kb-ai/app/services/file_import.py
 services/kb-ai/app/services/kb_processing.py
 services/kb-ai/entrypoint.sh
 services/kb-ai/knowledgebase/eval/dataset_evaluacion.json
@@ -269,6 +280,7 @@ services/kb-ai/tests/conftest.py
 services/kb-ai/tests/fake_ollama.py
 services/kb-ai/tests/test_ai_validation.py
 services/kb-ai/tests/test_api_auth.py
+services/kb-ai/tests/test_file_import.py
 services/kb-ai/tests/test_kb_flow_pg.py
 services/kb-ai/tests/test_kb_processing.py
 services/registry/.dockerignore
@@ -315,4 +327,5 @@ services/tickets/tests/__init__.py
 services/tickets/tests/conftest.py
 services/tickets/tests/test_attachments_notifications.py
 services/tickets/tests/test_requests.py
+services/tickets/tests/test_stats.py
 services/tickets/tests/test_ticket_lifecycle.py

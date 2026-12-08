@@ -32,7 +32,7 @@ function RealAccess() {
       const role = ROLE_FROM_BACKEND[result.user.role];
       if (role === 'empleado') { setError('Tu cuenta es de empleado. Usa el portal del empleado.'); return; }
       login(role);
-      navigate('/tickets');
+      navigate(role === 'supervisor' ? '/panel' : '/tickets');
     } catch {
       setError('No pudimos conectar con el servidor. Verifica que el backend de TSupp esté encendido.');
     } finally {

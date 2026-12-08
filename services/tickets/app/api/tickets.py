@@ -69,6 +69,63 @@ def list_agents(db: Db, supervisor: Supervisor, identity: Identity):
             for a in identity.list_agents()]
 
 
+@router.get("/estadisticas")
+def ticket_stats(db: Db, supervisor: Supervisor):
+    """Indicadores para el dashboard del supervisor (solo datos de este servicio)."""
+    from app.models.tickets import SupportRequest
+    from app.services.lifecycle import OPEN_STATUSES
+
+    tickets = db.scalars(select(Ticket)).all()
+    now = now_utc()
+
+    def count_by(attr: str) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for t in tickets:
+            key = getattr(t, attr) or "sin dato"
+            out[key] = out.get(key, 0) + 1
+        return out
+
+    open_tickets = [t for t in tickets if t.status in OPEN_STATUSES]
+    resolved = [t for t in tickets if t.resolved_at is not None]
+    hours = [(as_utc(t.resolved_at) - as_utc(t.created_at)).total_seconds() / 3600 for t in resolved]
+    ratings = [t.rating for t in tickets if t.rating]
+    since = now - timedelta(days=14)
+    by_day: dict[str, dict] = {}
+    for t in tickets:
+        if as_utc(t.created_at) >= since:
+            key = as_utc(t.created_at).date().isoformat()
+            by_day.setdefault(key, {"day": key, "created": 0, "resolved": 0})["created"] += 1
+        if t.resolved_at and as_utc(t.resolved_at) >= since:
+            key = as_utc(t.resolved_at).date().isoformat()
+            by_day.setdefault(key, {"day": key, "created": 0, "resolved": 0})["resolved"] += 1
+    agents: dict[str, dict] = {}
+    for t in tickets:
+        if t.assignee_name:
+            a = agents.setdefault(t.assignee_name, {"name": t.assignee_name, "open": 0, "resolved": 0})
+            a["open" if t.status in OPEN_STATUSES else "resolved"] += 1 if t.status not in ("cancelado",) else 0
+    requests = db.execute(select(SupportRequest.status, func.count()).group_by(SupportRequest.status)).all()
+    req = dict(requests)
+    total_requests = sum(req.values())
+    return {
+        "total": len(tickets),
+        "open": len(open_tickets),
+        "sla_breached": sum(1 for t in open_tickets if t.sla_due_at and as_utc(t.sla_due_at) < now),
+        "by_status": count_by("status"),
+        "by_priority": count_by("priority"),
+        "by_category": count_by("category"),
+        "avg_resolution_hours": round(sum(hours) / len(hours), 2) if hours else None,
+        "avg_rating": round(sum(ratings) / len(ratings), 2) if ratings else None,
+        "by_day": [by_day[k] for k in sorted(by_day)],
+        "agents": sorted(agents.values(), key=lambda a: -a["open"]),
+        "requests": {
+            "total": total_requests,
+            "self_service_resolved": req.get("resuelta_autoservicio", 0),
+            "escalated": req.get("escalada", 0),
+            "self_service_rate": round(req.get("resuelta_autoservicio", 0) / total_requests, 3) if total_requests else None,
+        },
+    }
+
+
 @router.get("/{code}", response_model=TicketOut)
 def get_ticket(code: str, db: Db, user: CurrentUser):
     return out(db, visible_ticket(db, user, code), user)

@@ -4,16 +4,27 @@
 #   http://localhost:8080               → aplicación (a través del gateway)
 #   http://localhost:8080/docs/         → contratos OpenAPI de cada servicio
 #
+# Perfiles opcionales (infraestructura, no servicios de dominio):
+#   --profile tunel-rapido   → URL pública gratis *.trycloudflare.com (cambia al reiniciar)
+#   --profile tunel          → URL fija con tu dominio (CLOUDFLARE_TUNNEL_TOKEN en .env)
+#   --profile admin-db       → Adminer en http://127.0.0.1:8081 (solo esta computadora)
+#
 # Cada servicio tiene su propia base de datos en una red aislada: solo ese
 # servicio puede alcanzarla. Los servicios se comunican entre sí por HTTP en
 # la red "services" y se descubren a través del registro (registry).
 
 name: tsupp
 
+# Rotación de registros: cada contenedor guarda como máximo 3 archivos de 10 MB.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
 x-service-env: &service-env
   INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Define INTERNAL_SERVICE_TOKEN en .env}
   REGISTRY_URL: http://registry:8000
-  FRONTEND_ORIGIN: http://localhost:${GATEWAY_PORT:-8080}
+  # Dirección con la que los usuarios abren el sistema (local o la del túnel).
+  FRONTEND_ORIGIN: ${PUBLIC_URL:-http://localhost:8080}
 
 services:
   # ───────────────────────── Punto de entrada ─────────────────────────
@@ -27,13 +38,17 @@ services:
       kb-ai: { condition: service_healthy }
       tickets: { condition: service_healthy }
       registry: { condition: service_healthy }
-    networks: [edge]
+    networks:
+      edge: {}
+      tunnel: { ipv4_address: 172.31.250.10 }
     restart: unless-stopped
+    logging: *logging
 
   frontend:
     build: ./frontend
     networks: [edge]
     restart: unless-stopped
+    logging: *logging
 
   # ───────────────────────── Registro de servicios ─────────────────────────
   registry:
@@ -41,9 +56,10 @@ services:
     environment:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       REGISTRY_TTL_SECONDS: "30"
-      FRONTEND_ORIGIN: http://localhost:${GATEWAY_PORT:-8080}
+      FRONTEND_ORIGIN: ${PUBLIC_URL:-http://localhost:8080}
     networks: [edge, services]
     restart: unless-stopped
+    logging: *logging
 
   # ───────────────────────── identity ─────────────────────────
   identity:
@@ -55,7 +71,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
       JWT_ISSUER: tsupp
       INSTITUTIONAL_EMAIL_DOMAIN: ${INSTITUTIONAL_EMAIL_DOMAIN:?Define INSTITUTIONAL_EMAIL_DOMAIN en .env}
-      PASSWORD_RESET_BASE_URL: http://localhost:${GATEWAY_PORT:-8080}/reset-password
+      PASSWORD_RESET_BASE_URL: ${PUBLIC_URL:-http://localhost:8080}/reset-password
       BOOTSTRAP_SUPERVISOR_NAME: ${BOOTSTRAP_SUPERVISOR_NAME:-Supervisor}
       BOOTSTRAP_SUPERVISOR_EMAIL: ${BOOTSTRAP_SUPERVISOR_EMAIL:-}
       BOOTSTRAP_SUPERVISOR_PASSWORD: ${BOOTSTRAP_SUPERVISOR_PASSWORD:-}
@@ -71,6 +87,7 @@ services:
       registry: { condition: service_healthy }
     networks: [edge, services, identity-data]
     restart: unless-stopped
+    logging: *logging
 
   identity-db:
     image: postgres:16-alpine
@@ -86,6 +103,7 @@ services:
       retries: 20
     networks: [identity-data]
     restart: unless-stopped
+    logging: *logging
 
   # ───────────────────────── kb-ai ─────────────────────────
   kb-ai:
@@ -106,6 +124,7 @@ services:
       ollama-init: { condition: service_completed_successfully }
     networks: [edge, services, kb-data, ai]
     restart: unless-stopped
+    logging: *logging
 
   kb-db:
     image: pgvector/pgvector:pg16
@@ -121,6 +140,7 @@ services:
       retries: 20
     networks: [kb-data]
     restart: unless-stopped
+    logging: *logging
 
   # IA local: los datos institucionales NO salen de la red interna.
   ollama:
@@ -133,6 +153,7 @@ services:
       retries: 30
     networks: [ai]
     restart: unless-stopped
+    logging: *logging
 
   # Descarga los modelos una sola vez (≈3.7 GB) y termina.
   ollama-init:
@@ -145,6 +166,7 @@ services:
       ollama: { condition: service_healthy }
     networks: [ai]
     restart: "no"
+    logging: *logging
 
   # ───────────────────────── tickets ─────────────────────────
   tickets:
@@ -161,6 +183,7 @@ services:
       identity: { condition: service_healthy }
     networks: [edge, services, tickets-data]
     restart: unless-stopped
+    logging: *logging
 
   tickets-db:
     image: postgres:16-alpine
@@ -176,6 +199,48 @@ services:
       retries: 20
     networks: [tickets-data]
     restart: unless-stopped
+    logging: *logging
+
+  # ───────────────────────── Acceso desde internet (Cloudflare Tunnel) ─────────────────────────
+  # El túnel sale de tu computadora hacia Cloudflare: no se abren puertos del router.
+  # Solo llega al gateway; servicios, bases y Ollama siguen sin exponerse.
+  tunel-rapido:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://gateway:80
+    depends_on:
+      gateway: { condition: service_healthy }
+    networks:
+      tunnel: { ipv4_address: 172.31.250.20 }
+    profiles: [tunel-rapido]
+    restart: unless-stopped
+    logging: *logging
+
+  tunel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      gateway: { condition: service_healthy }
+    networks:
+      tunnel: { ipv4_address: 172.31.250.21 }
+    profiles: [tunel]
+    restart: unless-stopped
+    logging: *logging
+
+  # ───────────────────────── Herramienta del operador ─────────────────────────
+  # Adminer para revisar las tablas. Solo escucha en 127.0.0.1 (esta computadora):
+  # no es alcanzable desde la red local ni desde el túnel. No es un servicio de dominio.
+  adminer:
+    image: adminer:latest
+    ports:
+      - "127.0.0.1:${ADMINER_PORT:-8081}:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: identity-db
+    networks: [admin-tools, identity-data, kb-data, tickets-data]
+    profiles: [admin-db]
+    restart: unless-stopped
+    logging: *logging
 
 networks:
   edge: {}            # gateway ↔ frontend ↔ servicios
@@ -184,6 +249,12 @@ networks:
   identity-data: { internal: true }   # solo identity ↔ identity-db
   kb-data: { internal: true }         # solo kb-ai ↔ kb-db
   tickets-data: { internal: true }    # solo tickets ↔ tickets-db
+  # Red fija del túnel: el gateway solo confía en el encabezado CF-Connecting-IP
+  # cuando la petición viene de esta subred (IP real del visitante para el límite de login).
+  tunnel:
+    ipam:
+      config: [{ subnet: 172.31.250.0/24 }]
+  admin-tools: {}                     # solo para publicar Adminer en 127.0.0.1
 
 volumes:
   identity-db:

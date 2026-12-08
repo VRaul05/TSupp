@@ -54,3 +54,10 @@ def test_deregister_and_404():
 
 def test_rejects_invalid_registration():
     assert client.post("/registry/v1/register", json={**REG, "url": "ftp://x"}, headers=H).status_code == 422
+
+
+def test_public_status_hides_internal_urls():
+    assert client.post("/registry/v1/register", json=REG, headers=H).status_code == 201
+    body = client.get("/registry/v1/status").json()
+    assert body["services"]["identity"][0]["status"] == "up"
+    assert "url" not in body["services"]["identity"][0] and "identity:8000" not in str(body)

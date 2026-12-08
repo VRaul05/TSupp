@@ -180,6 +180,169 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "IdentityStats": {
+        "properties": {
+          "active_users": {
+            "title": "Active Users",
+            "type": "integer"
+          },
+          "by_role": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Role",
+            "type": "object"
+          },
+          "failed_logins_last_7_days": {
+            "title": "Failed Logins Last 7 Days",
+            "type": "integer"
+          },
+          "logins_by_day": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Logins By Day",
+            "type": "array"
+          },
+          "logins_last_7_days": {
+            "title": "Logins Last 7 Days",
+            "type": "integer"
+          },
+          "total_users": {
+            "title": "Total Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_users",
+          "active_users",
+          "by_role",
+          "logins_last_7_days",
+          "failed_logins_last_7_days",
+          "logins_by_day"
+        ],
+        "title": "IdentityStats",
+        "type": "object"
+      },
+      "ImportRequest": {
+        "properties": {
+          "csv": {
+            "description": "Contenido del CSV: nombre,correo,rol[,contraseña]. Separador coma o punto y coma.",
+            "maxLength": 500000,
+            "minLength": 10,
+            "title": "Csv",
+            "type": "string"
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Solo validar, sin crear cuentas.",
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "csv"
+        ],
+        "title": "ImportRequest",
+        "type": "object"
+      },
+      "ImportResult": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "existing": {
+            "title": "Existing",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dry_run",
+          "created",
+          "valid",
+          "existing",
+          "errors",
+          "rows"
+        ],
+        "title": "ImportResult",
+        "type": "object"
+      },
+      "ImportRow": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "default": "",
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "creado",
+              "valido",
+              "existe",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "temporary_password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temporary Password"
+          }
+        },
+        "required": [
+          "line",
+          "email",
+          "status"
+        ],
+        "title": "ImportRow",
+        "type": "object"
+      },
       "IntrospectRequest": {
         "properties": {
           "token": {
@@ -354,6 +517,19 @@
           "email"
         ],
         "title": "ResetRequest",
+        "type": "object"
+      },
+      "TemporaryPassword": {
+        "properties": {
+          "temporary_password": {
+            "title": "Temporary Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "temporary_password"
+        ],
+        "title": "TemporaryPassword",
         "type": "object"
       },
       "UpdateUserRequest": {
@@ -641,6 +817,79 @@
         ]
       }
     },
+    "/api/v1/admin/users/estadisticas": {
+      "get": {
+        "operationId": "identity_stats_api_v1_admin_users_estadisticas_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityStats"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Identity Stats",
+        "tags": [
+          "Administración de usuarios"
+        ]
+      }
+    },
+    "/api/v1/admin/users/importar": {
+      "post": {
+        "description": "Crea cuentas a partir de un CSV. Las contraseñas temporales se muestran UNA sola vez.",
+        "operationId": "import_users_api_v1_admin_users_importar_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Users",
+        "tags": [
+          "Administración de usuarios"
+        ]
+      }
+    },
     "/api/v1/admin/users/{user_id}": {
       "patch": {
         "operationId": "update_user_api_v1_admin_users__user_id__patch",
@@ -694,6 +943,55 @@
           }
         ],
         "summary": "Update User",
+        "tags": [
+          "Administración de usuarios"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}/contrasena-temporal": {
+      "post": {
+        "description": "El supervisor genera una contraseña temporal (se muestra una sola vez).",
+        "operationId": "reset_to_temporary_password_api_v1_admin_users__user_id__contrasena_temporal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporaryPassword"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset To Temporary Password",
         "tags": [
           "Administración de usuarios"
         ]

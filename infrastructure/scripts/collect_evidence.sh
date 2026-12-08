@@ -67,7 +67,7 @@ import sys, json
 d = json.load(sys.stdin)
 for name, inst in d["services"].items():
     for i in inst:
-        print("%-9s %-22s %-5s último latido hace %s s" % (name, i["url"], i["status"], i["seconds_since_heartbeat"]))'
+        print("%-9s %-5s último latido hace %s s" % (name, i["status"], i["seconds_since_heartbeat"]))'
 endsec
 
 SUP=$(login supervisor 2>/dev/null || true)

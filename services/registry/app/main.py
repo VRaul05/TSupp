@@ -89,6 +89,16 @@ def list_services():
             name: [_view(i) for i in instances.values()] for name, instances in sorted(_services.items())}}
 
 
+@app.get("/registry/v1/status")
+def public_status():
+    """Vista pública (la publica el gateway en /api/v1/registro): estado sin direcciones internas."""
+    with _lock:
+        return {"ttl_seconds": TTL_SECONDS, "services": {
+            name: [{"status": v["status"], "seconds_since_heartbeat": v["seconds_since_heartbeat"]}
+                   for v in (_view(i) for i in instances.values())]
+            for name, instances in sorted(_services.items())}}
+
+
 @app.get("/registry/v1/services/{name}")
 def lookup(name: str):
     with _lock:

@@ -12,12 +12,14 @@ import {
   Filter,
   HelpCircle,
   Plus,
+  Upload,
   Search,
   Sparkles,
   X,
 } from 'lucide-react';
 
 import { useKnowledge } from '../context/KnowledgeContext';
+import KbUploadModal from '../components/KbUploadModal';
 import { useApp } from '../context/AppContext';
 import type { KnowledgeArticle } from '../data/knowledge';
 
@@ -31,7 +33,8 @@ const categories = [
 
 export default function Knowledge() {
   const nav = useNavigate();
-  const { articles } = useKnowledge();
+  const { articles, resetKnowledge } = useKnowledge();
+  const [uploading, setUploading] = useState(false);
   const { session } = useApp();
 
   const [query, setQuery] = useState('');
@@ -278,12 +281,17 @@ export default function Knowledge() {
       </main>
 
       {canEdit && (
-        <button
-          className="kb-fab"
-          onClick={() => nav('/conocimiento/nuevo')}
-        >
-          <Plus size={17} /> Nuevo borrador
-        </button>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', position: 'sticky', bottom: 20, margin: '0 28px 24px auto', zIndex: 5 }}>
+          <button className="kb-fab" style={{ position: 'static', margin: 0 }} onClick={() => setUploading(true)}>
+            <Upload size={17} /> Subir archivos
+          </button>
+          <button className="kb-fab" style={{ position: 'static', margin: 0 }} onClick={() => nav('/conocimiento/nuevo')}>
+            <Plus size={17} /> Nuevo borrador
+          </button>
+        </div>
+      )}
+      {uploading && (
+        <KbUploadModal isSupervisor={session?.role === 'supervisor'} onClose={() => setUploading(false)} onUploaded={resetKnowledge} />
       )}
     </div>
   );

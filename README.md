@@ -37,7 +37,7 @@ flowchart LR
 | **tickets** | Solicitudes de autoservicio, ciclo de vida del ticket, asignación, adjuntos y notificaciones | `tickets-db` |
 | **registry** | Registro y descubrimiento de servicios (latido cada 10 s) | en memoria |
 | **gateway** | Punto de entrada único, enrutamiento, bloqueo de rutas internas, límite de intentos de login | — |
-| **frontend** | Portal del empleado (`/`) y consola de soporte (`/soporte`) | — |
+| **frontend** | Portal del empleado (`/`) y consola de soporte (`/soporte`) con panel de control, usuarios, datos y subida de archivos para el supervisor | — |
 | **ollama** | Modelos de IA locales; ningún dato sale de la red interna | volumen de modelos |
 
 ## Puesta en marcha (5 minutos + descarga de modelos)
@@ -83,6 +83,37 @@ instalación:
 docker compose -f compose.yaml -f compose.host-ollama.yaml up -d --build
 ```
 
+## Administración (supervisor)
+
+En `http://localhost:8080/soporte` el supervisor entra directo al **Panel de control**:
+
+| Pantalla | Qué hace | Servicio dueño de los datos |
+|---|---|---|
+| Panel de control | Tickets abiertos, SLA vencido, resolución, calificación, autoservicio, uso de la IA, carga por agente y estado de los servicios | tickets, kb-ai, identity, registry (cada panel por separado) |
+| Usuarios | Alta individual, **importación por CSV** (`nombre,correo,rol[,contraseña]`), cambio de rol, activar/desactivar y contraseña temporal | identity |
+| Datos | Consulta de solo lectura de usuarios, tickets, documentos, auditoría y uso de la IA, con exportación a CSV | el dueño de cada tabla, siempre por su API |
+| Conocimiento → Subir archivos | Sube `.md`, `.txt`, `.pdf` o `.docx`; se convierte en artículo y, si el supervisor lo autoriza, **alimenta a la IA** de inmediato | kb-ai |
+
+Para revisar las tablas directamente está **Adminer**, solo en esta computadora:
+`docker compose --profile admin-db up -d adminer` → http://127.0.0.1:8081.
+
+## Acceso desde otras redes (Cloudflare Tunnel)
+
+El túnel sale de tu computadora hacia Cloudflare: no se abren puertos del router y
+solo se publica el gateway.
+
+```bash
+# URL temporal gratis, sin cuenta (cambia en cada reinicio)
+docker compose --profile tunel-rapido up -d
+docker compose logs tunel-rapido | grep trycloudflare.com
+
+# URL fija con tu dominio: CLOUDFLARE_TUNNEL_TOKEN y PUBLIC_URL en .env
+docker compose --profile tunel up -d
+```
+
+En la misma red local (misma Wi-Fi) también se entra con `http://<IP-de-la-PC>:8080`.
+Antes de publicar: `SEED_DEMO_USERS=false` y contraseñas reales en `.env`.
+
 ## Reporte de cumplimiento SOA
 
 El reporte de evaluación está en [`docs/reporte-soa.md`](docs/reporte-soa.md) y la
@@ -97,7 +128,8 @@ python infrastructure/scripts/check_table_ownership.py
 ## Estructura del repositorio
 
 ```
-compose.yaml                 Sistema completo (gateway, 4 servicios, 3 bases, Ollama)
+compose.yaml                 Sistema completo (gateway, 4 servicios, 3 bases, Ollama;
+                             perfiles opcionales: tunel-rapido, tunel, admin-db)
 compose.host-ollama.yaml     Variante: usar el Ollama instalado en la computadora
 .env.example                 Configuración de despliegue
 services/
@@ -121,10 +153,10 @@ propias y pruebas propias.
 ## Pruebas
 
 ```bash
-cd services/identity && pip install -r requirements-dev.txt && pytest -q   # 20 pruebas
-cd services/tickets  && pip install -r requirements-dev.txt && pytest -q   # 19 pruebas
-cd services/registry && pip install -r requirements-dev.txt && pytest -q   # 6 pruebas
-cd services/kb-ai    && pip install -r requirements-dev.txt && pytest -q   # 19 (4 requieren TEST_DATABASE_URL)
+cd services/identity && pip install -r requirements-dev.txt && pytest -q   # 24 pruebas
+cd services/tickets  && pip install -r requirements-dev.txt && pytest -q   # 20 pruebas
+cd services/registry && pip install -r requirements-dev.txt && pytest -q   # 7 pruebas
+cd services/kb-ai    && pip install -r requirements-dev.txt && pytest -q   # 29 (5 requieren TEST_DATABASE_URL)
 cd frontend && npm ci && npm run build && npm run lint
 ```
 
@@ -143,5 +175,8 @@ cd frontend && npm ci && npm run build && npm run lint
   (el SRS no identifica el proveedor institucional).
 - El restablecimiento de contraseña requiere configurar SMTP institucional.
 - Los umbrales de confianza del RAG aún no están calibrados (ver `evaluation/`).
-- Los adjuntos de artículos de conocimiento todavía no se guardan en el servidor.
+- Los archivos subidos a la base de conocimiento se guardan como texto (Markdown); el
+  archivo original no se conserva. Los PDF escaneados (imagen) no tienen texto que extraer.
+- El túnel rápido de Cloudflare es para demostraciones: URL temporal y límite de
+  200 peticiones simultáneas. Para uso continuo, el túnel con dominio propio.
 - Sin GPU, cada respuesta de la IA tarda de 10 a 60 s.

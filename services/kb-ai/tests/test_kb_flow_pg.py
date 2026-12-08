@@ -74,3 +74,38 @@ def test_import_g04_drafts(pg_db):
     with pg_db.connect() as conn:
         assert conn.execute(text("select count(*) from kb_document where status='draft'")).scalar() == 9
         assert conn.execute(text("select count(*) from kb_eval_question")).scalar() == 112
+
+
+@pg
+def test_upload_file_authorize_and_ai_uses_it(client, identity, pg_db, fake_ollama):
+    content = "# Falla de la impresora del piso 2\n\nReporta la falla de la impresora con el número de inventario a Informática."
+    # Un agente sube un borrador; no puede autorizar al subir
+    denied = client.post("/api/v1/kb/documentos/archivo", headers=auth("agent-token"),
+                         files={"archivo": ("impresora.md", content.encode(), "text/markdown")},
+                         data={"autorizar": "true"})
+    assert denied.status_code == 403
+    draft = client.post("/api/v1/kb/documentos/archivo", headers=auth("agent-token"),
+                        files={"archivo": ("impresora.md", content.encode(), "text/markdown")},
+                        data={"categoria": "Tecnología / TI"})
+    assert draft.status_code == 201, draft.text
+    assert draft.json()["status"] == "draft" and draft.json()["source_file"] == "impresora.md"
+    # El supervisor sube y autoriza en un paso: la IA ya puede citarlo
+    up = client.post("/api/v1/kb/documentos/archivo", headers=auth("supervisor-token"),
+                     files={"archivo": ("impresora2.md", content.encode(), "text/markdown")},
+                     data={"autorizar": "true", "titulo": "Impresora del piso 2"})
+    assert up.status_code == 201, up.text
+    assert up.json()["status"] == "authorized" and up.json()["authorization"]["chunks"] >= 1
+    assert "kb.file_uploaded" in [a[1] for a in identity.audits]
+    answer = client.post("/api/v1/ia/sugerir", headers=auth("employee-token"),
+                         json={"pregunta": "¿Cómo reporto la falla de la impresora?"}).json()
+    assert answer["estado"] == "respuesta_generada", answer
+    bad = client.post("/api/v1/kb/documentos/archivo", headers=auth("agent-token"),
+                      files={"archivo": ("x.exe", b"MZ", "application/octet-stream")})
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "validation_error"
+    # Estadísticas y bitácora de IA
+    stats = client.get("/api/v1/kb/estadisticas", headers=auth("supervisor-token")).json()
+    assert stats["documents"]["authorized"] == 1 and stats["documents"]["draft"] == 1
+    assert stats["ai_last_14_days"]["total"] == 1
+    log = client.get("/api/v1/ia/invocaciones", headers=auth("supervisor-token")).json()
+    assert len(log) == 1 and "question" not in log[0]
+    assert client.get("/api/v1/ia/invocaciones", headers=auth("agent-token")).status_code == 403

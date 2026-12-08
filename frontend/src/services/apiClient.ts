@@ -124,6 +124,19 @@ export async function apiUpload<T>(path: string, files: readonly File[]): Promis
   return data as T;
 }
 
+/** Envía un formulario multipart arbitrario (p. ej. archivo + campos). */
+export async function apiForm<T>(path: string, form: FormData): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { method: "POST", headers: authHeaders(true), body: form });
+  } catch {
+    throw new ApiError(0, "No se pudo conectar con el servidor de TSupp.");
+  }
+  const data = await parse(response);
+  if (!response.ok) fail(response, data, true);
+  return data as T;
+}
+
 /** Descarga un adjunto protegido (requiere el token) y lo abre en una pestaña nueva. */
 export async function openProtectedFile(url: string, filename: string): Promise<void> {
   const response = await fetch(`${API_BASE}${url}`, { headers: authHeaders(true) });

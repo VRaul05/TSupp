@@ -20,6 +20,14 @@ Autenticación: `Authorization: Bearer <token>` obtenido en `POST /api/v1/auth/l
 | GET | `/api/v1/admin/audit` | supervisor | Bitácora de auditoría de todos los servicios. |
 | POST | `/api/v1/privacidad/arco` | autenticado | Solicitud de derechos ARCO; devuelve folio. |
 
+### Administración (solo supervisor)
+
+| Método y ruta | Descripción |
+|---|---|
+| `POST /api/v1/admin/users/importar` | Alta masiva desde CSV (`nombre,correo,rol[,contraseña]`); con `dry_run: true` solo valida. Devuelve contraseñas temporales una sola vez |
+| `POST /api/v1/admin/users/{id}/contrasena-temporal` | Genera una contraseña temporal y desbloquea la cuenta |
+| `GET /api/v1/admin/users/estadisticas` | Usuarios por rol, activos e inicios de sesión de 7 días |
+
 ## kb-ai
 
 | Método | Ruta | Quién | Descripción |
@@ -32,6 +40,14 @@ Autenticación: `Authorization: Bearer <token>` obtenido en `POST /api/v1/auth/l
 | POST | `/api/v1/kb/documentos/{id}/autorizar` · `/revocar` | supervisor | Genera o retira los embeddings. |
 | GET | `/api/v1/kb/buscar?q=` | autenticado | Búsqueda semántica (pgvector) en documentos autorizados. |
 | POST | `/api/v1/ia/sugerir` | autenticado | Sugerencias RAG con fuentes citadas. |
+
+### Archivos, indicadores y uso de la IA
+
+| Método y ruta | Rol | Descripción |
+|---|---|---|
+| `POST /api/v1/kb/documentos/archivo` | agente, supervisor | Multipart: `archivo` (.md, .txt, .pdf, .docx; máx. 10 MB), `titulo`, `categoria`, `roles`, `autorizar` (solo supervisor). Crea el artículo y, si se autoriza, genera los vectores |
+| `GET /api/v1/kb/estadisticas` | agente, supervisor | Documentos por estado, fragmentos y respuestas de la IA de 14 días |
+| `GET /api/v1/ia/invocaciones` | supervisor | Bitácora de uso de la IA (sin el texto de las preguntas) |
 
 ## tickets
 
@@ -83,6 +99,12 @@ stateDiagram-v2
 ```
 
 Una transición no permitida responde **409**.
+
+### Indicadores
+
+| Método y ruta | Rol | Descripción |
+|---|---|---|
+| `GET /api/v1/tickets/estadisticas` | supervisor | Abiertos, SLA vencido, por estado/prioridad/categoría, resolución promedio, calificación, carga por agente y tasa de autoservicio |
 
 ## registry
 

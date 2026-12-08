@@ -45,6 +45,21 @@ Un recurso ajeno responde 404 (no 403) para no revelar que existe.
   tiene acceso, con usuario y contraseña propios.
 - Los contenedores de los servicios corren con un **usuario sin privilegios** (uid 10001).
 
+## Acceso público y herramientas del operador
+
+- **Cloudflare Tunnel** (perfiles `tunel-rapido` y `tunel`): la conexión sale de la
+  computadora hacia Cloudflare; no se abren puertos y solo se publica el gateway. Las
+  rutas `/internal` y `/registry` siguen bloqueadas, y las bases y Ollama no son alcanzables.
+- **IP real tras el túnel**: el gateway solo acepta `CF-Connecting-IP` cuando la petición
+  viene de la red fija del túnel (`172.31.250.0/24`); desde cualquier otra red se ignora,
+  así el límite de intentos de login no se puede burlar falsificando el encabezado.
+- **`/api/v1/registro`** es público pero ya no expone direcciones internas: solo nombre,
+  estado y segundos desde el último latido.
+- **Adminer** (perfil `admin-db`) publica en `127.0.0.1` únicamente: no se alcanza desde la
+  red local ni desde el túnel. Es una herramienta del operador, apagada por defecto.
+- **Antes de publicar**: `SEED_DEMO_USERS=false`, contraseñas propias en `.env` y
+  `PUBLIC_URL` con la dirección pública.
+
 ## Datos y privacidad
 
 - La IA corre localmente; las preguntas no se guardan en texto (solo su hash).

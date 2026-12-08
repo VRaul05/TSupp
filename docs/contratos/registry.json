@@ -367,6 +367,23 @@
         },
         "summary": "Lookup"
       }
+    },
+    "/registry/v1/status": {
+      "get": {
+        "description": "Vista pública (la publica el gateway en /api/v1/registro): estado sin direcciones internas.",
+        "operationId": "public_status_registry_v1_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Public Status"
+      }
     }
   }
 }

@@ -2180,6 +2180,31 @@
         ]
       }
     },
+    "/api/v1/tickets/estadisticas": {
+      "get": {
+        "description": "Indicadores para el dashboard del supervisor (solo datos de este servicio).",
+        "operationId": "ticket_stats_api_v1_tickets_estadisticas_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ticket Stats",
+        "tags": [
+          "Tickets"
+        ]
+      }
+    },
     "/api/v1/tickets/{code}": {
       "get": {
         "operationId": "get_ticket_api_v1_tickets__code__get",

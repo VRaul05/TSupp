@@ -1,21 +1,21 @@
 # Evidencia de ejecución
 
-Generado con `infrastructure/scripts/collect_evidence.sh` el 2026-12-04 09:07 CST sobre el commit `add1342`.
+Generado con `infrastructure/scripts/collect_evidence.sh` el 2026-12-07 19:13 CST sobre el commit `a05785d`.
 
 ## C1/C6 · Contenedores del sistema (docker compose ps)
 
 ```
-SERVICE       IMAGE                                                                     STATUS                            PORTS
-frontend      tsupp-frontend                                                            Up 18 seconds (healthy)           80/tcp
-gateway       tsupp-gateway                                                             Up 7 seconds (health: starting)   0.0.0.0:8080->80/tcp
-identity      sha256:c1f97ae7036614aa66200d5cd5d63f67907588afc931c541e9935c93e239caab   Up 2 minutes (healthy)            8000/tcp
-identity-db   postgres:16-alpine                                                        Up 3 minutes (healthy)            
-kb-ai         sha256:f2b7b90105f8edd94a83f04449246c883d73b4979c4417535a8a3967513ae2dd   Up 3 minutes (healthy)            8000/tcp
-kb-db         pgvector/pgvector:pg16                                                    Up 3 minutes (healthy)            
-ollama        ollama/ollama:latest                                                      Up 3 minutes (healthy)            
-registry      sha256:f9f04796635075c42f3d0694c2b6baec84d7f6ec1d4e582fd51aa842f5720ef1   Up 3 minutes (healthy)            8000/tcp
-tickets       sha256:95dadf9b89a493ccc4aa0ae7c87b2de50818115d8e1e70c62e4dfe48eea9803a   Up 3 minutes (healthy)            8000/tcp
-tickets-db    postgres:16-alpine                                                        Up 3 minutes (healthy)            
+SERVICE       IMAGE                                                                     STATUS                        PORTS
+frontend      tsupp-frontend                                                            Up 4 minutes (healthy)        80/tcp
+gateway       tsupp-gateway                                                             Up 13 minutes (healthy)       0.0.0.0:8080->80/tcp
+identity      sha256:6351035dc6fa7fc7f75c94c2da9b5ef69640a44a9e3620a6b3a561a2f67a535e   Up 47 seconds (healthy)       8000/tcp
+identity-db   postgres:16-alpine                                                        Up 13 minutes (healthy)       
+kb-ai         tsupp-kb-ai                                                               Up About a minute (healthy)   8000/tcp
+kb-db         pgvector/pgvector:pg16                                                    Up 13 minutes (healthy)       
+ollama        ollama/ollama:latest                                                      Up 13 minutes (healthy)       
+registry      sha256:d7743eff3f985aa4a587150588c5949c7aa1d60f6327a6f6d7c20b438d45dc6f   Up 13 minutes (healthy)       8000/tcp
+tickets       tsupp-tickets                                                             Up 4 minutes (healthy)        8000/tcp
+tickets-db    postgres:16-alpine                                                        Up 13 minutes (healthy)       
 ```
 
 ## C2 · Una base por servicio: bases y tablas de cada una
@@ -59,9 +59,9 @@ registry  /docs/registry  → 200   /openapi/registry.json → 200
 ## C4/C7 · Registro de servicios (GET /api/v1/registro)
 
 ```
-identity  http://identity:8000   up    último latido hace 3.9 s
-kb-ai     http://kb-ai:8000      up    último latido hace 2.9 s
-tickets   http://tickets:8000    up    último latido hace 3.8 s
+identity  up    último latido hace 5.2 s
+kb-ai     up    último latido hace 2.2 s
+tickets   up    último latido hace 1.9 s
 ```
 
 ## C5/C9 · Rutas internas NO publicadas por el gateway
@@ -139,5 +139,5 @@ POST /api/v1/auth/login     → {"error":{"code":"service_unavailable","message"
 Archivos .env versionados: 0
 .env.example
 frontend/.env.example
-Archivos versionados en total: 318
+Archivos versionados en total: 331
 ```

@@ -1,5 +1,6 @@
 import './i18n';
 import './styles/main.css';
+import './styles/admin.css';
 import type { ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AppProvider, useApp } from './context/AppContext'
@@ -13,6 +14,9 @@ import TicketDetail from './pages/TicketDetail'
 import Knowledge from './pages/Knowledge'
 import KnowledgeArticle from './pages/KnowledgeArticle'
 import Placeholder from './pages/Placeholder'
+import Dashboard from './pages/Dashboard'
+import Users from './pages/Users'
+import DataExplorer from './pages/DataExplorer'
 
 function Protected({ children, roles }: { children: ReactNode; roles: Role[] }) {
   const { session } = useApp()
@@ -54,6 +58,9 @@ export default function SupportApp() {
               <Route path="/registro" element={<TicketCreate />} />
               <Route path="/conocimiento" element={<Knowledge />} />
               <Route path="/conocimiento/:id" element={<KnowledgeArticle />} />
+              <Route path="/panel" element={<Protected roles={['supervisor']}><Dashboard /></Protected>} />
+              <Route path="/usuarios" element={<Protected roles={['supervisor']}><Users /></Protected>} />
+              <Route path="/datos" element={<Protected roles={['supervisor']}><DataExplorer /></Protected>} />
               <Route path="/alertas" element={<Placeholder title="Alertas" />} />
               <Route path="/perfil" element={<Placeholder title="Perfil" />} />
             </Route>

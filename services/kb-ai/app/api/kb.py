@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, text
 
@@ -22,6 +22,8 @@ from app.api.deps import CurrentUser, Db, get_identity, require_roles
 from app.core.config import settings
 from app.core.identity_client import Principal
 from app.models.kb import KbChunk, KbDocument, KbDocumentVersion
+from app.models.ai import AiInvocation
+from app.services.file_import import FileImportError, extract_markdown
 from app.services.kb_processing import ROLE_MAP, embed_texts, split_version
 
 router = APIRouter(prefix="/api/v1/kb", tags=["Base de conocimiento"])
@@ -199,11 +201,94 @@ def create_version(document_id: str, payload: DraftUpdate, db: Db, staff: Staff,
     return {**_overview(doc, version), "content_md": version.content_md}
 
 
+# ---------------- Subida de archivos (alimenta a la IA tras autorizar) ----------------
+
+@router.post("/documentos/archivo", status_code=201)
+async def upload_document(
+    db: Db,
+    staff: Staff,
+    request: Request,
+    archivo: UploadFile = File(description="Archivo .md, .txt, .pdf o .docx (máx. 10 MB)"),
+    titulo: str | None = Form(default=None, max_length=300),
+    categoria: str = Form(default="General", min_length=2, max_length=60),
+    roles: str = Form(default="empleado,agente,supervisor", description="Roles separados por coma"),
+    autorizar: bool = Form(default=False, description="Solo supervisor: autorizar al subir"),
+):
+    """Convierte el archivo a Markdown y lo guarda como borrador. Con autorizar=true (supervisor)
+    se generan los vectores de inmediato y la IA puede usarlo desde ese momento."""
+    data = await archivo.read()
+    try:
+        suggested, content = extract_markdown(archivo.filename or "documento.txt", data)
+    except FileImportError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    roles_allowed = [r.strip() for r in roles.split(",") if r.strip()]
+    if not roles_allowed or any(r not in ("empleado", "agente", "supervisor") for r in roles_allowed):
+        raise HTTPException(422, "roles must be a comma-separated list of empleado, agente, supervisor")
+    if autorizar and staff.role != "supervisor":
+        raise HTTPException(403, "Only a supervisor can authorize")
+    title = (titulo or suggested).strip()
+    if len(title) < 5:
+        title = f"Documento {title}".strip()
+    doc_id = _new_document_id(db, title)
+    doc = KbDocument(id=doc_id, current_version=1, authorized_version=None, status="draft")
+    db.add(doc)
+    db.flush()
+    version = KbDocumentVersion(
+        document_id=doc_id, version_no=1, title=title, kind="procedimiento", category=categoria.strip(),
+        subcategory=None, roles_allowed=list(dict.fromkeys(roles_allowed)), sensitivity="interna",
+        language="es-MX", tags=[], content_md=content, sha256=sha256(content.encode()).hexdigest(),
+        source_file=archivo.filename, created_by=staff.id, created_by_name=staff.name,
+        change_note=f"Importado desde el archivo {archivo.filename}",
+    )
+    db.add(version)
+    db.commit()
+    get_identity(request).audit(actor_id=staff.id, action="kb.file_uploaded", target=f"{doc_id} ({archivo.filename})")
+    result = {**_overview(doc, version), "characters": len(content)}
+    if autorizar:
+        result["authorization"] = _authorize(doc_id, db, staff, request)
+        db.refresh(doc)
+        result["status"] = doc.status
+    return result
+
+
+# ---------------- Estadísticas para el dashboard ----------------
+
+@router.get("/estadisticas")
+def kb_stats(db: Db, staff: Staff):
+    by_status = {s: n for s, n in db.execute(select(KbDocument.status, func.count()).group_by(KbDocument.status)).all()}
+    since = datetime.now(timezone.utc) - timedelta(days=14)
+    invocations = db.execute(select(AiInvocation.created_at, AiInvocation.abstained, AiInvocation.latency_ms)
+                             .where(AiInvocation.created_at >= since)).all()
+    per_day: dict[str, dict] = {}
+    for created, abstained, _ in invocations:
+        key = created.date().isoformat()
+        bucket = per_day.setdefault(key, {"day": key, "answered": 0, "abstained": 0})
+        bucket["abstained" if abstained else "answered"] += 1
+    total = len(invocations)
+    return {
+        "documents": {s: by_status.get(s, 0) for s in ("authorized", "draft", "revoked")},
+        "chunks": db.scalar(select(func.count(KbChunk.id))) or 0,
+        "ai_last_14_days": {
+            "total": total,
+            "answered": sum(1 for _, a, _ in invocations if not a),
+            "abstained": sum(1 for _, a, _ in invocations if a),
+            "avg_latency_ms": round(sum(l for *_, l in invocations) / total) if total else None,
+            "by_day": [per_day[k] for k in sorted(per_day)],
+        },
+        "embedding_model": settings.tsupp_embed_model,
+        "chat_model": settings.tsupp_ai_model,
+    }
+
+
 # ---------------- Autorización (solo supervisor) ----------------
 
 @router.post("/documentos/{document_id}/autorizar")
 def authorize_document(document_id: str, db: Db, supervisor: Supervisor, request: Request):
     """La revisión del supervisor es una decisión explícita; los vectores existen solo después."""
+    return _authorize(document_id, db, supervisor, request)
+
+
+def _authorize(document_id: str, db, supervisor: Principal, request: Request) -> dict:
     doc = db.scalar(select(KbDocument).where(KbDocument.id == document_id).with_for_update())
     if doc is None:
         raise HTTPException(404, "Document not found")
